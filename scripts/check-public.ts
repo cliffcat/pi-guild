@@ -62,11 +62,30 @@ function isPublic(file: string): boolean {
 function trackedTeams(): Set<string> {
 	try {
 		const out = execFileSync("git", ["ls-files", "agents/"], { cwd: ROOT, encoding: "utf-8" });
-		return new Set([...out.matchAll(/^agents\/([^/]+)\//gm)].map((m) => m[1]));
+		// 不能用 `^agents\/([^/]+)\/` —— 软链团队在 git 里是一条路径 `agents/<team>`，
+		// 后面没有斜杠，要求斜杠会把每一个软链团队都漏掉（它们会被当成私货）。
+		// 也不能用 `[^/]+`：字符类里的 `[^/]` 会吃掉换行，一个匹配能跨多行，
+		// 于是 `agents/foo\nagents/bar` 被捕获成 `foo\nagents`。排除 `\n` 与 `\r`。
+		return new Set([...out.matchAll(/^agents\/([^/\r\n]+)/gm)].map((m) => m[1]));
 	} catch {
 		return new Set();
 	}
 }
+
+/** 读一个索引文件的 teams 段。 */
+function teamsOf(name: string): Record<string, unknown> {
+	try {
+		const parsed = JSON.parse(readFileSync(join(AGENTS, name), "utf-8")) as {
+			teams?: Record<string, unknown>;
+		};
+		return parsed.teams ?? {};
+	} catch {
+		return {};
+	}
+}
+
+const tracked = trackedTeams();
+const localTeams = Object.keys(teamsOf("index.local.json"));
 
 /**
  * 本机私货团队名。
@@ -76,19 +95,18 @@ function trackedTeams(): Set<string> {
  * local 索引里。只看 index.json 会把它们全当成私货，然后对 .gitignore 里的
  * 白名单行报「私货团队名泄露」。
  */
-function privateTeams(): string[] {
-	const teamsOf = (name: string): Record<string, unknown> => {
-		try {
-			const parsed = JSON.parse(readFileSync(join(AGENTS, name), "utf-8")) as {
-				teams?: Record<string, unknown>;
-			};
-			return parsed.teams ?? {};
-		} catch {
-			return {};
-		}
-	};
-	const tracked = trackedTeams();
-	return Object.keys(teamsOf("index.local.json")).filter((t) => !tracked.has(t));
+const privateTeams = localTeams.filter((t) => !tracked.has(t));
+
+// 以下两条是防「静默假绿」：这个门的强度完全取决于私货判据有多少条，
+// 而它又完全取决于 `git ls-files` —— 那条命令失败时会静默返回空集，
+// 判据就从 18 条退化成 4 条，输出依旧是 ✓。
+if (tracked.size === 0 && localTeams.length > 0) {
+	console.warn(
+		`  WARN  git ls-files agents/ 读不到（本机有 ${localTeams.length} 个 local 团队），私货判据已退化成 0 条`,
+	);
+}
+if (privateTeams.length === 0 && localTeams.length > 0) {
+	console.log(`· 私货判据跳过：本仓跟踪了 local 索引里的全部 ${localTeams.length} 个团队（不是公开仓）`);
 }
 
 function walk(dir: string, prefix = ""): string[] {
@@ -109,15 +127,18 @@ function walk(dir: string, prefix = ""): string[] {
 const escapes = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const CHECKS: { label: string; re: RegExp }[] = [
-	// 占位符不算：`/Users/<you>/`、`/Users/.../`、`/Users/someone/` 在文档里是合法的
-	{ label: "真实用户目录", re: /\/Users\/(?!<|\.\.\.|someone|you)[A-Za-z][\w.-]*\// },
+	// 占位符不算：`/Users/<you>/`、`/Users/.../`、`/Users/someone/` 在文档里是合法的。
+	// 末尾斜杠不是必需的 —— `/Users/foo` 单独出现同样泄露。
+	{ label: "真实用户目录", re: /\/Users\/(?!<|\.\.\.|someone(?:\/|\b)|you(?:\/|\b))[A-Za-z][\w.-]*/ },
 	// 台账 id 形如 sa-mvk3abcde-9d95bb1c。前缀段长度不固定（生成端是随机串），
-	// 所以只锚前 6 位、不要求它后面是词边界 —— 真实的 id 后面往往还接着字符。
-	{ label: "真实 run id", re: /\bsa-m[a-z0-9]{6,}/ },
+	// 只锚前 4 位、不要求词边界 —— 真实的 id 后面往往还接着字符。
+	{ label: "真实 run id", re: /\bsa-m[a-z0-9]{4,}/ },
 	{ label: "内网 IP", re: /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/ },
-	{ label: "机器序列号", re: /\b(?:C0[0-9A-Z]{7}\d|MKGP3|MacBookPro\d+,\d+)\b/ },
+	// 苹果序列号 10–12 位、型号编码 `MKGP3CH/A` 形式、机型字符串 `MacBookPro18,3`。
+	// 型号不能只写 `\bMKGP3\b` —— 真值是 `MKGP3CH/A`，后面紧跟字母，词边界不成立。
+	{ label: "机器序列号", re: /\b(?:C0[0-9A-Z]{8,10}|MKGP[0-9A-Z/]*|MacBookPro\d+,\d+)\b/ },
 ];
-for (const team of privateTeams()) {
+for (const team of privateTeams) {
 	CHECKS.push({ label: `私货团队 ${team}`, re: new RegExp(`\\b${escapes(team)}\\b`) });
 }
 
