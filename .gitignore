@@ -29,5 +29,6 @@ node_modules/
 .build/
 .DS_Store
 
-# 项目经验库（单一源在私有仓 pi-agent-teams，此处软链）
+# 经验库与开发文档（单一源在私有仓 pi-agent-teams，此处软链）
 .learnings
+docs
