@@ -40,6 +40,21 @@ pi -e ./pi-guild                       # 一次性试用，不装
 
 > `pi -e` 只加载扩展，**不加载包内 skills**（`/skill:agents-team` 会缺席），而且派出的子进程不带 `-e`，所以子 agent 看不到包内团队。验收一律用 `pi install`。
 
+## Upgrade
+
+```bash
+pi update --extensions      # every installed package
+pi update npm:pi-guild      # just this one
+```
+
+`pi update` on its own updates pi, not packages — that distinction costs a minute the first time you hit it.
+
+Pin a version and it never moves: `npm:pi-guild@0.1.2` is frozen, pi will not reconcile it with the registry. Install without a version to follow `latest`.
+
+The next launch after an upgrade reads the package's `CHANGELOG.md` and shows what changed.
+
+**`0.1.x` allows breaking changes.** Tool parameters may change between minors. Read the changelog before upgrading if a workflow depends on this package.
+
 Requires **pi ≥ 1.4.0**. **Platform: macOS and Linux** — verified on macOS only. Windows is untested: dispatch normally reuses the absolute `process.execPath`, but the fallback path spawns `pi` from `PATH` with `shell: false`, which fails on Windows (`pi.cmd`), and the `chmod`-based permissions on run files do not apply there. Desktop notifications are macOS-only (`osascript` + `afplay` — the sound is played separately because macOS 26 silently drops `sound name`); elsewhere `notify` defaults to `off`, and passing it explicitly runs the job and reports the degraded notification instead of failing.
 
 Two teams ship with the package:
