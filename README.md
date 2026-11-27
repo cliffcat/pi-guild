@@ -34,8 +34,8 @@ subagent_continue   resume a failed run in its original session
 
 ```bash
 pi install npm:pi-guild
-pi install ./pi-agent-teams            # 本地源码（不拷贝，改完重开会话即生效）
-pi -e ./pi-agent-teams                 # 一次性试用，不装
+pi install ./pi-guild                  # 本地源码（不拷贝，改完重开会话即生效）
+pi -e ./pi-guild                       # 一次性试用，不装
 ```
 
 > `pi -e` 只加载扩展，**不加载包内 skills**（`/skill:agents-team` 会缺席），而且派出的子进程不带 `-e`，所以子 agent 看不到包内团队。验收一律用 `pi install`。
