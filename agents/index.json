@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "teams": {
+    "pi-dev-team": {
+      "title": "PI 原生开发团队",
+      "description": "日常开发主力：侦察 → 规划 → 实施 → 审验（reviewer/architect-reviewer/verifier 并发）。审验带回收敛判据与统一严重度口径，方案带零决策门禁。architect-reviewer 只在有「新造的东西」（新文件/新接口/新依赖/新配置项）时派，纯修 bug 或改文案不需要。小改动可跳过前面几步直接用 worker。",
+      "category": "engineering",
+      "tags": [
+        "dev",
+        "default",
+        "pi"
+      ],
+      "lead": "pi-dev-team-lead",
+      "channels": [
+        "terminal",
+        "voice"
+      ],
+      "alias": "原生开发"
+    },
+    "gstack": {
+      "title": "gstack 工程工作流",
+      "description": "独立审查与发布把关工具箱：OWASP+STRIDE 安全审计、产品计划评审（YC Office Hours）、QA 测试与 ship/canary 发布、设计系统、故障根因调查。偏审查与把关，不适合从零做功能。",
+      "category": "engineering",
+      "tags": [
+        "security",
+        "audit",
+        "review",
+        "qa",
+        "release"
+      ],
+      "lead": "gstack-lead",
+      "channels": [
+        "terminal",
+        "voice"
+      ],
+      "alias": "质量审查"
+    }
+  },
+  "loose": {},
+  "roleTools": {
+    "gstack/gstack-investigator": "read, grep, find, ls, bash, write, edit",
+    "gstack/gstack-lead": "read, grep, find, ls, bash, write, subagent, subagent_list, subagent_status, subagent_continue, subagent_collect",
+    "gstack/gstack-product-reviewer": "read, grep, find, ls, bash",
+    "gstack/gstack-qa-lead": "read, grep, find, ls, bash, write, edit, subagent, subagent_list, subagent_status, subagent_continue, subagent_collect, mcp",
+    "gstack/gstack-security-officer": "read, grep, find, ls, bash",
+    "pi-dev-team/pi-dev-team-lead": "read, grep, find, ls, bash, subagent, subagent_list, subagent_status, subagent_continue, subagent_collect",
+    "pi-dev-team/reviewer": "read, grep, find, ls, bash",
+    "pi-dev-team/architect-reviewer": "read, grep, find, ls, bash"
+  }
+}

@@ -1,0 +1,249 @@
+/**
+ * 渲染层的回归护栏。
+ *
+ * 这块以前完全没测：`tsc` 看不到 TUI 组件树，`agents.test.ts` 只测纯函数。
+ * 搬 renderCall/renderResult（321 行）时唯一的验证方式是「人眼看一眼」。
+ *
+ * 做法：直接调渲染函数拿组件，用 `.render(width)` 拉成字符串行。
+ * 断言只锚**关键片段**（符号、标题、usage），不锚整段排版 —— 否则调一下
+ * 间距就红一片，人会习惯性改断言而不是查问题。
+ */
+import { describe, expect, test } from "bun:test";
+import { finishLine, formatUsageStats, renderSubagentCall, renderSubagentResult, statusFocus } from "../extensions/subagent/render.ts";
+
+/** 只回原文，不带颜色转义 —— 断言里就能直接看到文本。 */
+const theme: any = { fg: (_c: string, t: string) => t, bold: (t: string) => t, dim: (t: string) => t };
+
+const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 3 };
+const run = (over: any = {}) => ({
+	agent: "worker",
+	agentSource: "user",
+	task: "只回复 X",
+	exitCode: 0,
+	messages: [{ role: "assistant", content: [{ type: "text", text: "RENDER-OK" }] }],
+	stderr: "",
+	usage,
+	sessionId: "sa-x",
+	cwd: "/tmp",
+	toolCalls: 2,
+	...over,
+});
+const details = (results: any[], over: any = {}) =>
+	({ mode: "single", agentScope: "user", projectAgentsDir: null, results, ...over }) as any;
+
+/** 把组件树渲染成纯文本（数组 join 回一个串，方便 toContain）。 */
+function paint(result: any, expanded = false): string {
+	return renderSubagentResult(result, { expanded }, theme, {}).render(120).join("\n");
+}
+
+describe("renderResult — 单发", () => {
+	test("成功：对勾 + agent 名 + 结论 + usage", () => {
+		const out = paint({ content: [], details: details([run()]) });
+		expect(out).toContain("✓ worker (user)");
+		expect(out).toContain("RENDER-OK");
+		expect(out).toContain("3 turns");
+	});
+
+	test("展开态多出 Task / Output 分节", () => {
+		const out = paint({ content: [], details: details([run()]) }, true);
+		expect(out).toContain("Task");
+		expect(out).toContain("Output");
+		expect(out).toContain("只回复 X");
+	});
+
+	test("失败：叉号 + stopReason + 错误原文", () => {
+		const out = paint({
+			content: [],
+			details: details([run({ exitCode: 1, stopReason: "error", errorMessage: "子进程起不来：ENOENT" })]),
+		});
+		expect(out).toContain("✗ worker (user) [error]");
+		expect(out).toContain("ENOENT");
+	});
+
+	test("background 占位（exitCode -1）用点号，不是失败叉号", () => {
+		const out = paint({ content: [], details: details([run({ exitCode: -1 })], { background: true }) });
+		expect(out).toContain("· worker");
+		expect(out).not.toContain("✗");
+	});
+});
+
+describe("renderResult — chain", () => {
+	test("多步：进度计数 + 每步标题 + 合计", () => {
+		const out = paint({
+			content: [],
+			details: details(
+				[run({ step: 1 }), run({ agent: "verifier", step: 2, exitCode: 1, stopReason: "timeout" })],
+				{ mode: "chain" },
+			),
+		});
+		expect(out).toContain("chain 1/2 steps");
+		expect(out).toContain("Step 1: worker ✓");
+		expect(out).toContain("Step 2: verifier ✗");
+		expect(out).toContain("Total:");
+		expect(out).toContain("Ctrl+O to expand");
+	});
+});
+
+describe("renderCall", () => {
+	test("调用中显示 agent 与任务", () => {
+		const out = renderSubagentCall({ agent: "worker", task: "只回复 X" }, theme, {}).render(120).join("\n");
+		expect(out).toContain("subagent worker");
+		expect(out).toContain("只回复 X");
+	});
+});
+
+describe("finishLine — 完成时刻与墙钟", () => {
+	const MIN = 60_000;
+	const T0 = new Date(2026, 9, 30, 13, 0, 0).getTime();
+
+	test("并发取首尾差，不是求和", () => {
+		// 三个各跑 10 分钟、同时开始同时结束 → 这批用了 10 分钟，不是 30
+		const out = finishLine([
+			{ finishedAt: T0 + 10 * MIN, elapsedMs: 10 * MIN },
+			{ finishedAt: T0 + 10 * MIN, elapsedMs: 10 * MIN },
+			{ finishedAt: T0 + 10 * MIN, elapsedMs: 10 * MIN },
+		] as any);
+		expect(out).toContain("用时 10m");
+		expect(out).not.toContain("30m");
+	});
+
+	test("串行接上的两段算整段墙钟", () => {
+		// 第一段 T0..T0+5m，第二段接在后面跑 3m
+		const out = finishLine([
+			{ finishedAt: T0 + 5 * MIN, elapsedMs: 5 * MIN },
+			{ finishedAt: T0 + 8 * MIN, elapsedMs: 3 * MIN },
+		] as any);
+		expect(out).toContain("用时 8m");
+	});
+
+	test("完成时刻是本机时钟的 HH:MM:SS", () => {
+		const out = finishLine([{ finishedAt: T0, elapsedMs: MIN, exitCode: 0, messages: [] }] as any);
+		expect(out).toContain("13:00:00 完成");
+	});
+
+	test("没有 finishedAt（后台占位/未完成）→ 空串，不印「用时 NaNs」", () => {
+		expect(finishLine([] as any)).toBe("");
+		expect(finishLine([{ exitCode: -1 }] as any)).toBe("");
+	});
+
+	test("有 finishedAt 无 elapsedMs → 退化成 0s，不是空串", () => {
+		const out = finishLine([{ finishedAt: T0 }] as any);
+		expect(out).toContain("用时 0s");
+	});
+
+	test("全部成功说「完成」", () => {
+		const out = finishLine([{ finishedAt: T0, elapsedMs: MIN, exitCode: 0, messages: [] }] as any);
+		expect(out).toContain("完成");
+		expect(out).not.toContain("失败");
+	});
+
+	test("单发失败（error）说「失败」，不说「完成」", () => {
+		const out = finishLine([
+			{ finishedAt: T0, elapsedMs: MIN, exitCode: 0, stopReason: "error", messages: [] },
+		] as any);
+		expect(out).toContain("失败");
+		expect(out).not.toContain("完成");
+	});
+
+	test("部分失败给「2/5 失败」而不是笼统的完成/失败", () => {
+		const ok = (i: number) => ({ finishedAt: T0 + i, elapsedMs: MIN, exitCode: 0, messages: [] });
+		const bad = (i: number) => ({ finishedAt: T0 + i, elapsedMs: MIN, exitCode: 1, stopReason: "error", messages: [] });
+		const out = finishLine([ok(1), ok(2), ok(3), bad(4), bad(5)] as any);
+		expect(out).toContain("2/5 失败");
+		expect(out).not.toContain("完成");
+	});
+
+	test("后台占位不参与分母", () => {
+		// 旧写法只放「成功 + 占位」，全塞进分母也照样印「完成」—— 恒真。
+		// 加一个失败，分母若是 3 会印「1/3 失败」，正确答案是 1/2。
+		const out = finishLine([
+			{ finishedAt: T0, elapsedMs: MIN, exitCode: 0, messages: [] },
+			{ finishedAt: T0 + 1, elapsedMs: MIN, exitCode: 1, stopReason: "error", messages: [] },
+			{ exitCode: -1, messages: [] },
+		] as any);
+		expect(out).toContain("1/2 失败");
+	});
+
+	test("早失败（派错角色：exitCode 1 但没有 finishedAt）必须进分母", () => {
+		// failureResult() 不写 finishedAt。拿 finishedAt 当分母会让它整条消失，
+		// 而同一屏的标题还印着「✗ 1/2 steps」。
+		const out = finishLine([
+			{ finishedAt: T0, elapsedMs: MIN, exitCode: 0, messages: [] },
+			{ exitCode: 1, stopReason: "unknown-agent", errorMessage: "没有这个角色", messages: [] },
+		] as any);
+		expect(out).toContain("1/2 失败");
+		expect(out).not.toContain("完成");
+	});
+});
+
+describe("renderResult — chain 中途不能提前敲定结局", () => {
+	const MIN = 60_000;
+	const T0 = new Date(2026, 9, 30, 13, 0, 0).getTime();
+	const stepDone = (step: number, over: any = {}) => ({
+		agent: "worker",
+		agentSource: "user",
+		task: "t",
+		exitCode: 0,
+		messages: [],
+		stderr: "",
+		usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
+		finishedAt: T0 + step * MIN,
+		elapsedMs: MIN,
+		step,
+		...over,
+	});
+	const chainOf = (results: any[], totalSteps: number) =>
+		({ mode: "chain", agentScope: "user", projectAgentsDir: null, results, totalSteps }) as any;
+
+	test("第 1 步跑完 / 共 3 步 → 不印「完成」，分母是 3 不是 1", () => {
+		for (const expanded of [false, true]) {
+			const out = paint({ content: [], details: chainOf([stepDone(1)], 3) }, expanded);
+			expect(out).not.toContain("完成");
+			expect(out).toContain("1/3 steps");
+		}
+	});
+
+	test("跑到末步才印「完成」", () => {
+		const out = paint({ content: [], details: chainOf([stepDone(1), stepDone(2), stepDone(3)], 3) });
+		expect(out).toContain("完成");
+		expect(out).toContain("3/3 steps");
+	});
+
+	test("中途失败也印时间（失败最需要知道跑了多久）", () => {
+		const out = paint({
+			content: [],
+			details: chainOf([stepDone(1), stepDone(2, { exitCode: 1, stopReason: "error", errorMessage: "boom" })], 3),
+		});
+		expect(out).toContain("失败");
+		expect(out).not.toContain("完成");
+		expect(out).toContain("用时");
+	});
+});
+
+describe("档位可见性（B3）", () => {
+	test("结果行印模型与档位；没档位就不印", () => {
+		expect(formatUsageStats(usage, "p/m", "high")).toContain("p/m ·high");
+		expect(formatUsageStats(usage, "p/m")).not.toContain("·");
+	});
+
+	test("规范 key（team/name）显示取短名：全名截断会把区分角色的尾部砍掉", () => {
+		// pi-dev-team/reviewer 21 字符 > maxAgentCols 16 —— 硬塞全名会显示成
+		// `pi-dev-team/revi…`，短名 `reviewer` 才是可读的。
+		const running = [
+			{ agent: "pi-dev-team/reviewer", turns: 2, sessionId: "sa-1", lastEventTs: 1, updatedAt: 2, heardEvent: true },
+		];
+		const out = statusFocus(running, new Map(), (ms) => String(ms));
+		expect(out).toContain("reviewer");
+		expect(out).not.toContain("pi-dev-team/revi");
+	});
+
+	test("状态行只在有值时补档位", () => {
+		const running = [
+			{ agent: "worker", turns: 2, sessionId: "sa-1", lastEventTs: 1, updatedAt: 2, heardEvent: true, thinkingLevel: "xhigh" },
+		];
+		const out = statusFocus(running, new Map(), (ms) => String(ms));
+		expect(out).toContain("worker");
+		expect(out).toContain("xhigh");
+		expect(statusFocus([{ ...running[0]!, thinkingLevel: undefined }], new Map(), (ms) => String(ms))).not.toContain("high");
+	});
+});

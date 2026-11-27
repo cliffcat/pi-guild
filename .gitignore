@@ -1,0 +1,30 @@
+# ── 团队目录：白名单 ──────────────────────────────────────────────────────
+# 先用通配排除，再逐个放回公开的团队。
+# 反过来写（排除 14 个私货团队名）会把私货名单写在这个文件里 —— 它本身要公开，
+# 等于把不该说的东西贴在门口。白名单只出现公开团队名。
+agents/*
+!agents/index.json
+!agents/pi-dev-team/
+!agents/gstack/
+!agents/rum-fullstack-team/
+!agents/aicoding-architecture-expert-team/
+!agents/mvp-dev-expert-team/
+!agents/openspec-doc-team/
+!agents/game-development-studio/
+!agents/edgeone-makers-experts/
+!agents/ai-data-copilot/
+!agents/huashu-data-pro/
+!agents/migraq-team/
+
+# ── 本机私有索引 ───────────────────────────────────────────────────────────
+agents/index.local.json
+
+# ── 运行期产物 ────────────────────────────────────────────────────────────
+subagent-runs/
+dist/
+
+# ── 开发环境 ──────────────────────────────────────────────────────────────
+node_modules/
+.codegraph/
+.build/
+.DS_Store

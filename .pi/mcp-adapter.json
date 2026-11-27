@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "rea": {
+      "disabled": true
+    },
+    "open-design": {
+      "disabled": true
+    },
+    "mika": {
+      "disabled": true
+    }
+  }
+}

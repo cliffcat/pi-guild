@@ -1,0 +1,60 @@
+{
+  "name": "pi-guild",
+  "version": "0.1.2",
+  "description": "Agent teams for pi: observable subagents with run ledger, resume, and terminal status",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "subagent",
+    "agents",
+    "teams",
+    "orchestration",
+    "pi-extension"
+  ],
+  "license": "MIT",
+  "engines": {
+    "bun": ">=1.1"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/subagent/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "scripts": {
+    "test": "bun test tests/",
+    "check": "bun scripts/check-agents.ts",
+    "mutation": "bun scripts/mutation-check.ts",
+    "mutation:gate": "bun scripts/mutation-check.ts --gate",
+    "prepublishOnly": "bun run typecheck-gate && npm pack --dry-run && bun run test && bun run check && bun run check-docs && bun run mutation:gate",
+    "typecheck": "bunx -p typescript@5.9.3 tsc --noEmit",
+    "typecheck-gate": "bun scripts/typecheck-gate.ts",
+    "check-docs": "bun scripts/check-docs.ts",
+    "check-public": "bun scripts/check-public.ts",
+    "usage": "bun scripts/usage.ts",
+    "transcript": "bun scripts/transcript-index.ts",
+    "verify": "bun scripts/verify-gates.ts",
+    "teams": "bun scripts/teams-doc.ts",
+    "build:dist": "bun scripts/build-dist.ts",
+    "release": "bun run typecheck-gate && bun run test && bun run check && bun run check-docs && bun run build:dist && bun run check-public && npm publish ./dist --ignore-scripts --registry https://registry.npmjs.org"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "files": [
+    "extensions",
+    "agents/index.json",
+    "agents/pi-dev-team",
+    "agents/gstack",
+    "skills/agents-team",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ]
+}
