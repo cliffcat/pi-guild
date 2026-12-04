@@ -1036,6 +1036,12 @@ describe("childEnv — 子进程环境", () => {
 		expect(childEnv(0, { PI_CHANNEL: "voice" }).PI_CHANNEL).toBe("terminal");
 	});
 
+	test("mobile 父进程派出的子 agent 也必须带 PI_TOOL_GUARD", () => {
+		const env = childEnv(0, { PI_CHANNEL: "mobile" });
+		expect(env.PI_CHANNEL).toBe("terminal");
+		expect(env.PI_TOOL_GUARD).toBe("1");
+	});
+
 	test("PI_TASK_ORIGIN 也封成 terminal（否则子 agent 的团队集合与它的 CHANNEL 矛盾）", () => {
 		expect(childEnv(0, { PI_TASK_ORIGIN: "voice" }).PI_TASK_ORIGIN).toBe("terminal");
 	});

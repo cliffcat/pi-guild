@@ -986,8 +986,12 @@ export function childEnv(
 	// 父在无人值守身份下（voice / PI_TOOL_GUARD=1|strict|frozen），子进程一律给 explicit 档，
 	// 档位取父的（frozen 严于 strict 严于 1），只升不降。
 	const parentGuard = base.PI_TOOL_GUARD;
-	const parentVoice = (base.PI_CHANNEL || "terminal") === "voice";
-	if (parentVoice || ["1", "strict", "frozen"].includes(parentGuard ?? "")) {
+	const parentChannel = base.PI_CHANNEL || "terminal";
+	const parentVoice = parentChannel === "voice";
+	// mobile 同样是远程入口：子 agent 的 PI_CHANNEL 被封成 terminal 后也必须带守卫，
+	// 否则手机端用一次 subagent 就绕过审批（2026-12-04 P0-4 复审）。
+	const parentMobile = parentChannel === "mobile";
+	if (parentVoice || parentMobile || ["1", "strict", "frozen"].includes(parentGuard ?? "")) {
 		env.PI_TOOL_GUARD = parentGuard === "frozen" || parentGuard === "strict" ? parentGuard : "1";
 	}
 	// 显式 undefined 会变成字符串 "undefined" 传给子进程，显式删掉。
