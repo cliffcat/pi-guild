@@ -1193,6 +1193,13 @@ const MUTANTS: Mutant[] = [
 		to: "\t\t\t\t\tbackgroundLabel,",
 	},
 	{
+		id: "M246",
+		file: "index.ts",
+		why: "run 期间不开轮询 → footer 冻在第一次算出的值（实测 sleep 70 全程只显示「思考中」，一次「卡 30s」都没出现）",
+		from: '\t\t\twatchStatusForAWhile(opts?.ui ?? null);\n\n\t\t\t// \u5361\u6b7b\u76d1\u89c6',
+		to: '\t\t\t// \u5361\u6b7b\u76d1\u89c6',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

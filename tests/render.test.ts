@@ -8,6 +8,8 @@
  * 断言只锚**关键片段**（符号、标题、usage），不锚整段排版 —— 否则调一下
  * 间距就红一片，人会习惯性改断言而不是查问题。
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { finishLine, formatUsageStats, keepWatchingRuns, renderSubagentCall, renderSubagentResult, statusFocus } from "../extensions/subagent/render.ts";
 
@@ -319,5 +321,25 @@ describe("P5 第三处口径：排队成员的正文也不许说 running", () =>
 			details: details([run({ agent: "scout", exitCode: -1, messages: [] })], { mode: "parallel" }),
 		});
 		expect(out).toContain("(running...)");
+	});
+});
+
+describe("P4 的另一半：run 期间就要有轮询（不然到点「不停」也无意义）", () => {
+	// 实测真机：派 `sleep 70`（timeoutMs 120s → idleWindow 30s），全程 footer
+	// 显示「scout 思考中」，一次「卡 30s」都没出现。
+	// 根因不是「轮询到点停了」（那是上半），而是**从来没启动** ——
+	// `watchStatusForAWhile` 只在 `finalized = true` 之后调用，run 期间无人刷新。
+	const src = readFileSync(join(import.meta.dir, "..", "extensions/subagent/index.ts"), "utf8");
+
+	test("watchStuck 之前就调 watchStatusForAWhile", () => {
+		const watch = src.indexOf("watchStatusForAWhile(opts?.ui ?? null);");
+		const stuck = src.indexOf("stuckWatch = watchStuck({");
+		expect(watch).toBeGreaterThan(0);
+		expect(stuck).toBeGreaterThan(0);
+		expect(watch).toBeLessThan(stuck);
+	});
+
+	test("终态那次也要保留（跨进程续跑与到点消失靠它）", () => {
+		expect((src.match(/watchStatusForAWhile\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
 	});
 });

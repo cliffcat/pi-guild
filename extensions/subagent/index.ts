@@ -1509,6 +1509,14 @@ async function runSingleAgentOnce(
 			};
 			armTimeout();
 
+			// P4 的另一半：**run 期间就要开轮询**。
+			// 原来只在终态（finalized 之后）调 `watchStatusForAWhile`，run 期间
+			// 没有任何人触发 `refreshStatusLine` → footer 冻在第一次算出的值。
+			// 实测：`sleep 70`（timeoutMs 120s → 30s 判卡）全程显示「scout 思考中」，
+			// 一次「卡 30s」都没出现过 —— 因为界面根本不知道 stuckAt 变了。
+			// stop timer 到点会问 `keepWatchingRuns`，还有 run 在跑就自己重新 arm。
+			watchStatusForAWhile(opts?.ui ?? null);
+
 			// 卡死监视：静默期间没有任何事件，syncRun 不会被触发 —— 必须自己定时。
 			// 每个任务只报一次（`watchStuck` 内部去重），检出即落盘 + 通知主 agent。
 			stuckWatch = watchStuck({
