@@ -747,7 +747,8 @@ describe("taskFile：长任务走文件，避免 JSON 被截断", () => {
 		const s = src();
 		const exec = s.indexOf("parameters: SubagentParams,");
 		const guard = s.indexOf("const taskFileError = expandTaskFiles(params, ctx.cwd);", exec);
-		const bg = s.indexOf("if (params.background)", exec);
+		// 刀 2：后台分支判据从 `params.background` 改成 `effectiveBackground(...)`。
+		const bg = s.indexOf("if (effectiveBackground(params,", exec);
 		expect(exec).toBeGreaterThan(0);
 		expect(guard).toBeGreaterThan(exec);
 		expect(guard).toBeLessThan(bg);

@@ -12,7 +12,7 @@
  * Uses JSON mode to capture structured output from subagents.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -77,6 +77,9 @@ import {
 } from "./runs.ts";
 import { flushFoldState, logMechanismError, redactForDisk } from "./errlog.ts";
 import { mapWithConcurrencyLimit } from "./concurrency.ts";
+import { killTargets, pidLooksOurs, type KillTarget } from "./killtarget.ts";
+import { batchDuplicateWarning } from "./batchdup.ts";
+import { effectiveBackground } from "./dispatchmode.ts";
 import { boardDirective, ensureBoard, readBoard, relayPlan } from "./board.ts";
 import {
 	maxSteerTurns,
@@ -1093,6 +1096,10 @@ async function runSingleAgentOnce(
 	 *  （跨批占位闸 / 双写者闸拿它算 idle），续跑必须写本次时刻，否则一启动就看起来
 	 *  已经死了几小时。它也不进 syncRun 的存活口径，只给 footer 分「启动中 / 思考中」。 */
 	let heardEvent = false;
+	/** spawn 那一刻记下的 pid/pgid（刀 0：kill 按 sessionId 精准定位）。
+	 *  立刻 force syncRun 落盘 —— Ctrl-C 打断时台账里已有，不等进程结束。 */
+	let procPid: number | undefined;
+	let procPgid: number | undefined;
 	/** 已因「还在干活」续了几轮。声明在 syncRun 外面，因为它要落盘 —— 续没续过
 	 *  是主 agent 判断「这条预算还算不算数」的唯一依据，不能只活在闭包里。 */
 	let timeoutExtensions = 0;
@@ -1162,6 +1169,10 @@ async function runSingleAgentOnce(
 				undefined,
 			// 排查用：kill 不掉时先看它是 detached 还是普通子进程（决定 -pid 语义）。
 			detached: opts?.detached || undefined,
+			// 刀 0：kill 按 sessionId 精准定位。spawn 那一刻已落盘（见下方 onProc），
+			// 进程重启 / /new 后内存表没了仍能按 pid 杀。
+			pid: procPid,
+			pgid: procPgid,
 			// 任何事件都算（不只是 tool_execution_start / message_end）：长思考时
 			// 十几分钟不发 message_end，只看那两个点会把「闷头在想」当卡死。
 			lastEventTs: currentResult.lastActivityAt ?? startedAt,
@@ -1404,6 +1415,11 @@ async function runSingleAgentOnce(
 			});
 
 			liveProcs.add(proc);
+			// 刀 0：pid 立刻落盘（Ctrl-C 持久点）—— 不等事件、不等 close。
+			// 后台批次从没进过 preemptedBatches，kill 只能靠这里的 pid 找到它。
+			procPid = proc.pid;
+			procPgid = opts?.detached && proc.pid ? proc.pid : undefined;
+			syncRun(undefined, true);
 			// A6：上报给批次层 —— kill 快捷键按 batchId 找进程组。close 时自摘。
 			opts?.onProc?.(proc);
 			proc.on("close", (code, signal) => {
@@ -2090,8 +2106,9 @@ const SubagentParams = Type.Object({
 	background: Type.Optional(
 		Type.Boolean({
 			description:
-				"Return immediately with session IDs instead of waiting. Each subagent pushes its result back as a new message the moment it finishes, so finish your turn after dispatching instead of polling subagent_collect. Supports single and parallel only, not chain.",
-			default: false,
+				"Return immediately with session IDs instead of waiting. Each subagent pushes its result back as a new message the moment it finishes, so finish your turn after dispatching instead of polling subagent_collect. Supports single and parallel only, not chain. DEFAULT: parallel with >1 tasks is background automatically in interactive sessions; single and pi -p / bridges stay synchronous. Explicit true/false always wins.",
+			// 刀 3：删掉 default:false —— pi-schema 把它当 NEUTRAL_KEYWORDS（不会填值），
+			// 它只是给模型读的声明，与「parallel 条件默认 true」直接矛盾。条件默认写进正文。
 		}),
 	),
 	agentScope: Type.Optional(AgentScopeSchema),
@@ -2906,6 +2923,8 @@ async function runSubagentInvocation({
 		});
 
 		const successCount = results.filter((r) => !isFailedResult(r)).length;
+		// 刀 0c：同批重复角色报警放在回执最前面 —— 模型拿到的第一眼就看见。
+		const batchDup = batchDuplicateWarning(params.tasks);
 		const summaries = results.map((r) => {
 			const output = truncateTaskOutput(getResultOutput(r));
 			if (!isFailedResult(r)) return `### [${r.agent}] completed\n\n${withResumeRef(r, output)}`;
@@ -2932,7 +2951,7 @@ async function runSubagentInvocation({
 			content: [
 				{
 					type: "text",
-					text: `${dupNote}Parallel: ${successCount}/${results.length} succeeded\n\n${summaries.join("\n\n---\n\n")}${resumeNote}${undeliveredNote}${boardNote}`,
+					text: `${batchDup ? batchDup + "\n\n" : ""}${dupNote}Parallel: ${successCount}/${results.length} succeeded\n\n${summaries.join("\n\n---\n\n")}${resumeNote}${undeliveredNote}${boardNote}`,
 				},
 			],
 			details: makeDetails("parallel")(results),
@@ -3729,16 +3748,19 @@ async function startBackgroundInvocation({
 	// 算出的那份只管前台。多一次 readRuns（实测 3ms）换「不在最常用路径上静默」。
 	// feed 只在这里记一次（runSubagentInvocation 在后台模式下 log=false）。
 	const dupNote = duplicateNote(params, ctx.cwd, true);
+	// 刀 0c：同批同角色重复报警；刀 3：不再邀请轮询（与工具描述 `you do NOT need to poll` 冲突）。
+	const batchDup = batchDuplicateWarning(items);
 	return {
 		content: [
 			{
 				type: "text",
 				text: [
-					`${dupNote}已后台派出 ${items.length} 个任务，不等它们跑完：`,
+					...(batchDup ? [batchDup, ""] : []),
+					`${dupNote}已后台派出 ${items.length} 个任务，不等它们跑完。`,
+					"结果完成时会自动推回；先结束这一轮，不要在这里下最终结论。",
 					...items.map((t, i) => `- ${t.agent} → ${sessionIds[i]}`),
 					"",
-					`取结果：subagent_collect({ sessionIds: [${ids}] })`,
-					"加 waitMs（毫秒，上限 60000）可以等先完成的那个。",
+					`要现在取用：subagent_collect({ sessionIds: [${ids}] })`,
 				].join("\n"),
 			},
 		],
@@ -3807,16 +3829,16 @@ export default function (pi: ExtensionAPI) {
 	// 失败不影响任务本体（播报是旁路），但要留痕 —— 否则「没人收到告警」查不出来。
 	const rebindStuckNotice = (api: ExtensionAPI) => {
 		notifyStuck = (n: StuckNotice) => {
+			// 刀 2b：sendMessage(display:true) 走宿主默认 custom 渲染，人看得到；
+			// followUp 在下个回合边界送进模型上下文。
+			// **不用 appendEntry**：宿主 `addCustomEntryToChat` 是 `if(!renderer) return`，
+			// 没注册 `registerEntryRenderer` 就完全不渲染（本仓 0 命中）—— 写了也看不见。
+			// **不用 steer**：它在 parallel 整批阻塞期内 drain 不到（要等当前 tool call
+			// 结束 = 整批结束），且不写 _steeringMessages，连抢占都不触发。
 			try {
 				api.sendMessage(
 					{ customType: "subagent-stuck", content: stuckNoticeText(n, formatElapsed), display: true },
-					// **必须是 steer，不能是 followUp。**
-					// steer：这批 tool call 跑完、下次 LLM 调用前就投放（agent-loop 每轮 drain）。
-					// followUp：只在「agent 要停了、一条 tool call 都不剩」时投放 —— 主 agent 连续
-					// 干活时能排几十分钟。实测那天：08:22:51 检出，09:12:54 才送到，等它到时
-					// 那个任务早已 timeout 并续跑完毕，告警完全失去意义。
-					// 旧注释写「followUp 要等到下次有人说话」是把它当成了 nextTurn。
-					{ triggerTurn: true, deliverAs: "steer" },
+					{ triggerTurn: true, deliverAs: "followUp" },
 				);
 			} catch (err) {
 				logMechanismError("notify-stuck", err, { sessionId: n.sessionId, agent: n.agent });
@@ -3869,7 +3891,44 @@ export default function (pi: ExtensionAPI) {
 	const killPreemptedBatches = async (
 		sctx: Pick<ExtensionContext, "ui">,
 		via: string,
-	): Promise<void> => {
+	): Promise<string> => { // 刀 0b：返回结构化结果文本，模型下一轮能读到（不只是 UI 通知）
+		// 刀 0：按台账 pid 找活着的目标 —— 后台批次从没进过 preemptedBatches，
+		// 只靠内存表永远找不到它们（用户报的「以为杀了其实没杀」现场）。
+		// **读盘**（readRuns）不是内存 liveRuns：重启 / `/new` 后内存表是空的，
+		// 但台账还在 —— 那才是「跨进程可杀」的依据。
+		let onDisk: RunRecord[] = [];
+		try {
+			onDisk = readRuns();
+		} catch (err) {
+			logMechanismError("shortcut-kill-read", err);
+		}
+		const livePids = new Set<number>();
+		for (const pid of new Set(onDisk.map((r) => r.pid).filter((p): p is number => typeof p === "number"))) {
+			try { process.kill(pid, 0); livePids.add(pid); } catch { /* 进程已退 */ }
+		}
+		// pid 复用防护：进程死了但台账还 running（close 不触发那格），号会被内核复用。
+		// 杀前用 `ps -o pgid=` 校验它还是不是我们那个组长，对不上就不杀。
+		const stillOurs = (r: KillTarget): boolean => {
+			let actualPgid: number | undefined;
+			try {
+				const out = execFileSync("ps", ["-p", String(r.pid), "-o", "pgid="], {
+					encoding: "utf8", timeout: 2000,
+				});
+				const n = Number(String(out).trim());
+				actualPgid = Number.isFinite(n) && n > 0 ? n : undefined;
+			} catch { actualPgid = undefined; }
+			return pidLooksOurs({ pid: r.pid!, pgid: r.pgid, actualPgid });
+		};
+		const allPidTargets = killTargets(onDisk as unknown as KillTarget[], livePids);
+		const pidTargets = allPidTargets.filter(stillOurs);
+		// pid 被复用的（台账 running 但那个号已经不是我们的）—— 不杀，但要报出来
+		const reused = allPidTargets.filter((r) => !stillOurs(r));
+		// 已通过 preemptedProcs 内存表能杀的 pid（避免重复杀）—— **从 targets 取**，
+		// 不是从 preemptedProcs 全表：后者含「已被释放但成员仍在跑」的批次，
+		// 拿它当排除集会反向漏杀（真在跑的既没被杀、也不进 killFailed）。
+		const memPids = new Set<number>();
+		for (const [, set] of preemptedProcs) for (const p of set) if (p.pid) memPids.add(p.pid);
+		const pidOnly = pidTargets.filter((t) => !memPids.has(t.pid!));
 		// **两个判据缺一不可**：`preemptedProcs` 在 spawn 那一刻就登记了（那时
 		// 还不知道会不会被抢），只按 size 过滤会把「没被抢占、正常在跑」的前台
 		// 批次也端掉 —— 正是这张表想避免的事。`preemptedBatches` 只在 poller
@@ -3877,7 +3936,7 @@ export default function (pi: ExtensionAPI) {
 		const targets = [...preemptedProcs.entries()].filter(
 			([batchId, set]) => set.size > 0 && preemptedBatches.has(batchId),
 		);
-		if (targets.length === 0) {
+		if (targets.length === 0 && pidOnly.length === 0) {
 			// 空手而归也要给上下文 —— 只说「没有」用户不知道该干什么。
 			// 三种情况分别说清：真没有在跑的 / 有在跑但没被抢占 / 登记还没建好。
 			// 判据必须用 `preemptedBatches`（真被抢过）而不是 `preemptedProcs`
@@ -3905,8 +3964,9 @@ export default function (pi: ExtensionAPI) {
 									? "它们都是 background 派出的，可以用 subagent_collect 取结果"
 									: "前台批次还占着 turn，等跑完就行"
 							}`;
-			sctx.ui?.notify?.(`没有可杀的被抢占批次：${why}`, "info");
-			return;
+			const result = `没有可杀的子任务：${why}`;
+			sctx.ui?.notify?.(result, "info");
+			return result; // 刀 0b：模型能读到「没杀成」，而不是以为处理完了
 		}
 		let killed = 0;
 		const killFailed: string[] = [];
@@ -3979,28 +4039,65 @@ export default function (pi: ExtensionAPI) {
 				}),
 			);
 		}
-		sctx.ui?.notify?.(
-			`已发出 SIGTERM 给 ${killed} 个进程（${targets.length} 个批次；5 秒后对存活的补 SIGKILL）` +
-				(killFailed.length ? `；${killFailed.length} 个发不出去（见 _errors.log）` : ""),
-			killFailed.length ? "warning" : "info",
-		);
+		// 刀 0：后台批次走 pid 路径（没有 ChildProcess 对象，只有台账里的 pid）。
+		for (const t of pidOnly) {
+			const targetPid = t.pgid ?? t.pid!;
+			try {
+				process.kill(-targetPid, "SIGTERM");
+				killed++;
+			} catch {
+				try { process.kill(targetPid, "SIGTERM"); killed++; }
+				catch (err) {
+					killFailed.push(`sessionId=${t.sessionId} pid=${t.pid}`);
+					logMechanismError("shortcut-kill-pid", err, { detail: { sessionId: t.sessionId, pid: t.pid } });
+				}
+			}
+			setTimeout(() => {
+				try { process.kill(-targetPid, "SIGKILL"); }
+				catch { try { process.kill(targetPid, "SIGKILL"); } catch { /* 已退 */ } }
+			}, 5000).unref();
+			appendFeed(makeFeedEntry({
+				kind: "run.kill", actor: "parent", target: t.batchId ?? t.sessionId,
+				summary: `${via}：按台账 pid 杀 sessionId=${t.sessionId}（pid=${t.pid}），5 秒后补 SIGKILL`,
+				runId: t.sessionId,
+			}));
+		}
+		const result =
+			`已发出 SIGTERM 给 ${killed} 个进程（${targets.length + pidOnly.length} 个目标；5 秒后对存活的补 SIGKILL）` +
+				(killFailed.length ? `；${killFailed.length} 个发不出去：${killFailed.join(", ")} —— **这些还在跑，我没杀成**` : "") +
+				// pid 被复用 = 台账停在 running 但那个号已经不是我们的了。不杀（否则误杀无关进程），
+				// 但必须说出来，否则读的人以为「没有可杀」= 处理完了。
+				(reused.length ? `；${reused.length} 个台账 pid 已被系统复用给别的进程，**未发信号**（sessionId=${reused.map((r) => r.sessionId).join(", ")}）` : "");
+		sctx.ui?.notify?.(result, killFailed.length ? "warning" : "info");
+		return result; // 刀 0b
 
 	};
 
 	pi.registerShortcut("ctrl+alt+k", {
-		description: "Kill preempted subagent batches",
+		description: "Kill running subagent batches by pid",
 		handler: async (sctx) => {
 			if (sctx.mode !== "tui") return;
-			await killPreemptedBatches(sctx, "Ctrl+Option+K");
+			const result = await killPreemptedBatches(sctx, "Ctrl+Option+K");
+			// 刀 0b：把结果投给模型（handler 签名只能返回 void，sendMessage 才是通道）
+			pi.sendMessage(
+				{ customType: "subagent-kill-result", content: result, display: true },
+				{ triggerTurn: true, deliverAs: "followUp" },
+			);
 		},
 	});
 	// **不依赖键盘的出口**：键盘被终端或用户自己的键位吃掉时还能停。
 	// 不判 mode —— 非 TUI 下 `ui.notify` 是 no-op（print 走 noOpUIContext），
 	// 不抛错；靶子为空时明确回「没有可杀」而不是静默。
 	pi.registerCommand("kill-subagents", {
-		description: "Kill preempted subagent batches (SIGTERM, then SIGKILL after 5s)",
+		description: "Kill running subagent batches by pid (SIGTERM, then SIGKILL after 5s)",
 		handler: async (_args, sctx) => {
-			await killPreemptedBatches(sctx, "/kill-subagents");
+			const result = await killPreemptedBatches(sctx, "/kill-subagents");
+			// 刀 0b：sendMessage 投给模型 —— handler 签名只能返回 void，
+			// 且 UI notify 只给人看，模型收不到「杀了几个 / 没杀成哪些」。
+			pi.sendMessage(
+				{ customType: "subagent-kill-result", content: result, display: true },
+				{ triggerTurn: true, deliverAs: "followUp" },
+			);
 		},
 	});
 
@@ -4012,6 +4109,7 @@ export default function (pi: ExtensionAPI) {
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
+			"Parallel with more than one task runs in the background by default in interactive sessions — the dispatch result gives you session IDs immediately; results are pushed back automatically. Single tasks and non-interactive runs (pi -p, bridges) stay synchronous. The dispatch result text always states which mode you got — trust it, not the parameter defaults.",
 			"Subagents have a wall-clock limit (20 min default) and a 5 min grace period. A run that is still making progress (tools executing or recent events) is auto-extended up to 3 more rounds, so long tasks usually finish on their own — pass timeoutMs to change the base limit. Always state a time budget plus 'wrap up and report what you confirmed' in the task text so a run that does hit the limit still produces a conclusion.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
@@ -4023,7 +4121,7 @@ export default function (pi: ExtensionAPI) {
 			// 可发现性：`subagent_tell` 是独立工具，只靠自己的描述没有被调用的场景。
 			// 真实数据：18 次抢占（用户经常插话打断），steer 一次都没用过 ——
 			// 主 agent 拿到部分结果就等着，从没想到「还能给在跑的成员改方向」。
-			"Mid-run steering: if the user interrupts and a batch is preempted to background, its members keep running on the original task. To change what they should do, call subagent_tell({ sessionIds, message }) — only still-running members receive it (writing to a finished one goes nowhere); pass broadcast: true to reach all of them; message ≤300 chars. It lands at each member's next turn boundary, without restarting them.",
+			"Mid-run steering: background batch members keep running on the original task. To change what they should do, call subagent_tell({ sessionIds, message }) — only still-running members receive it (writing to a finished one goes nowhere); pass broadcast: true to reach all of them; message ≤300 chars. It lands at each member's next turn boundary, without restarting them.",
 		]
 			.filter(Boolean)
 			.join(" "),
@@ -4070,9 +4168,11 @@ export default function (pi: ExtensionAPI) {
 			if (crossError) {
 				return { content: [{ type: "text", text: crossError }], details: undefined, isError: true };
 			}
-			if (params.background)
+			// 刀 2：parallel 默认后台（治得彻底 = tasks.length > 1）。
+			// 无 UI（pi -p / 桥）没有回推通道，effectiveBackground 会保持同步。
+			if (effectiveBackground(params, ctx.hasUI))
 				return await startBackgroundInvocation({
-					params,
+					params: { ...params, background: true },
 					ctx,
 					onTaskDone: (r, batchId) => queueWake(pi, r, batchId),
 				});
@@ -4448,7 +4548,7 @@ renderResult: renderSubagentResult,
 		namespace: SUBAGENT_NAMESPACE,
 		label: "Collect Subagent Results",
 		description: [
-			"Fetch results of subagents dispatched with background: true.",
+			"Fetch results of background subagents (parallel with >1 task is background by default).",
 			"Background runs push their result back automatically when they finish — you do NOT need to poll. Dispatch with background, end your turn, and the result arrives as a new message.",
 			"When a batch comes back partially, the message says how many are still running. Whether to wait for them is your call: wait if they have a dependency (subagent_status shows progress), or proceed with what returned and fold in the rest later.",
 			"Use this tool only when you deliberately want to wait NOW (waitMs > 0 blocks up to that long) or to re-read an older run's full output.",
@@ -4492,7 +4592,7 @@ renderResult: renderSubagentResult,
 			if (ids.length === 0) {
 				return {
 					content: [
-						{ type: "text", text: "没有可收集的子任务。先用 subagent({ ..., background: true }) 派活。" },
+						{ type: "text", text: "没有可收集的子任务。用 subagent 派 multi-task parallel（默认后台），或显式传 background: true。" },
 					],
 					details: undefined,
 				};

@@ -28,7 +28,7 @@ subagent_collect    fetch results of background runs
 subagent_continue   resume a failed run in its original session
 ```
 
-**Verified by tests, not claims:** `bun run test` → 815 passing, 0 failing across 25 files. `bun scripts/mutation-check.ts` injects 205 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 840 passing, 0 failing across 29 files. `bun scripts/mutation-check.ts` injects 210 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 
@@ -154,13 +154,13 @@ subagent({ agent: "reviewer", taskFile: "briefs/review.md" })                   
 
 ## Interrupting a batch mid-run
 
-A foreground `subagent` call blocks the whole turn — that is pi's design: steering messages only land at turn boundaries. Three ways out:
+A **multi-task parallel** `subagent` call runs in the background by default in interactive sessions (terminal TUI and the voice app's RPC session both count as interactive): the dispatch returns session IDs immediately and results are pushed back at the next turn boundary. A **single** task still blocks the turn — that is pi's design: steering messages only land at turn boundaries. Non-interactive runs (`pi -p`, bridges) stay synchronous because they have no push-back channel. Three ways out of a synchronous turn:
 
-**1. Preemption.** Type while a foreground batch has run longer than `PI_SUBAGENT_PREEMPT_AFTER_MS` (default 30s) and the tool returns **early** with a partial result, the turn ends, and your message is read immediately. The members keep running in background and push their results back at the next turn boundary — unless you already fetched them with `subagent_collect`. Only fires in `ctx.mode === "tui"`: RPC and the voice app have no keyboard, so `hasPendingMessages()` there means something else.
+**1. Preemption (single-task foreground only).** Type while a foreground batch has run longer than `PI_SUBAGENT_PREEMPT_AFTER_MS` (default 30s) and the tool returns **early** with a partial result, the turn ends, and your message is read immediately. The members keep running in background and push their results back at the next turn boundary — unless you already fetched them with `subagent_collect`. Only fires in `ctx.mode === "tui"`: RPC and the voice app have no keyboard, so `hasPendingMessages()` there means something else.
 
 **2. Mid-run instructions.** `subagent_tell` writes an instruction to a running member; it lands at that member's next `turn_end` without restarting it. Only **still-running** members receive it (a finished one shows up in `notDeliverable`); `message` is capped at 300 characters, counted in Unicode code points and rejected rather than truncated; `broadcast` and `sessionIds` are mutually exclusive. It reads like `subagent_tell({ sessionIds: ["sa-..."], message: "跳过集成测试，先跑单测" })`. Steering **adds** to the original task, it does not replace it — measured on a real run, the child executed both paths (7/7 turns); to stop an old direction you have to kill and re-dispatch.
 
-**3. Stopping a preempted batch.** `Ctrl+Option+K` (`ctrl+alt+k`) in the TUI is the primary binding (no built-in conflict); `/kill-subagents` is the keyboard-free fallback for any mode. Targets are registered only in TUI mode, so elsewhere the command reports "nothing to kill". It kills the process groups of batches that were **actually preempted** (SIGTERM, then SIGKILL after 5s for survivors) and never touches the rest.
+**3. Stopping a running batch.** `Ctrl+Option+K` (`ctrl+alt+k`) in the TUI is the primary binding (no built-in conflict); `/kill-subagents` is the keyboard-free fallback for any mode. It reads the process IDs written to each run's ledger at spawn time (so background batches are reachable too), verifies via `ps -o pgid=` that the PID is still the process-group leader it recorded (a recycled PID is skipped rather than signalled), kills the group (SIGTERM, then SIGKILL after 5s for survivors), and reports exactly how many it signalled — including the session IDs it could not reach. When it cannot reach a process it says so explicitly with the session ID — it never reports "nothing to kill" while a task is still alive.
 
 ## Concurrent writes and stuck runs
 
@@ -211,14 +211,14 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 | `PI_MUTATION_LOCK_WAIT_MS` | `600000` | How long `mutation-check` waits for another instance before giving up (exit 4) |
 | `PI_SUBAGENT_PREEMPT` | `1` | Foreground preemption master switch. `0` = off |
 | `PI_SUBAGENT_PREEMPT_AFTER_MS` | `30000` | How long a foreground batch must have run before an interruption can preempt it. `0` = immediately |
-| `PI_SUBAGENT_OVERFLOW` | `4` | Extra slots **only** when the child limit is hit *and* a preempted batch is still running. `0` = off |
+| `PI_SUBAGENT_OVERFLOW` | `0` | Extra slots **only** when the child limit is hit *and* a preempted batch is still running. Default `0` caps the machine at 4 concurrent children; set `4` to opt in to up to 8. |
 | `PI_SUBAGENT_STEER` | `1` | Mid-run instruction channel master switch. `0` = `subagent_tell` refuses to write |
 | `PI_SUBAGENT_STEER_DIR` | set by extension | Where a child looks for pending instructions. Don't set it yourself |
 | `PI_SUBAGENT_MAX_STEER_TURNS` | `8` | How many instructions one child may receive. `0` = inject nothing |
 | `PI_SUBAGENT_ROLE_MODELS` | `on` | `on` / `no-default` / `off`. `no-default` keeps `roleModels` but skips the per-model default level; `off` ignores the config layer. Unknown values fail open |
 | `PI_CHANNEL_SENDER` | `~/.pi/agent/channel-sender.mjs` | ESM module exporting `sendToChannel`, used for cross-channel broadcast. Missing module → desktop notification only, dispatching unaffected |
 
-`PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. Count overflow too: per layer it's `MAX_CHILDREN + PI_SUBAGENT_OVERFLOW` = 4 + 4 = **8**, so at depth 2 the worst case is `8 + 8×8 = 72` processes (~14 GB at the 200 MB median, ~45 GB at the 635 MB peak). If that's too much, set `PI_SUBAGENT_MAX_DEPTH=1` (cap 8) or shrink `PI_SUBAGENT_OVERFLOW`.
+`PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. By default `PI_SUBAGENT_OVERFLOW=0`, so a layer caps at **4** children (depth 2 worst case: `4 + 4×4 = 20` processes). If you opt in to `PI_SUBAGENT_OVERFLOW=4`, per layer it's `4 + 4 = 8`, and depth 2 worst case becomes `8 + 8×8 = 72` processes (~14 GB median, ~45 GB peak) — do that only on a machine with headroom. `PI_SUBAGENT_MAX_DEPTH=1` caps a layer at its own limit.
 
 ## Module map
 
@@ -236,6 +236,9 @@ steer.ts     (522)   parent → child instructions: one dir per session, wx crea
 preempt.ts   (157)   preemption registry + tick decision + partial-result text  ← zero I/O
 release.ts   (57)    batch registration release: drained / force  ← zero I/O
 overflow.ts  (147)   shouldOverflow / overflowLimit / capacityText  ← zero I/O
+killtarget.ts (53)   kill target by ledger pid + pid-reuse guard  ← zero I/O
+batchdup.ts  (34)   in-batch duplicate role warning  ← zero I/O
+dispatchmode.ts (25) effectiveBackground: parallel default + hasUI guard  ← zero I/O
 notify.ts    (235)   desktop notifications  → result, errlog
 render.ts    (864)   TUI rendering  → result, agents
 index.ts     (5024)  dispatch + retry + six tool registrations + wiring  → all

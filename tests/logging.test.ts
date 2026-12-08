@@ -102,6 +102,18 @@ describe("persistRun 落盘脱敏（A4）", () => {
 		const raw = JSON.parse(fs.readFileSync(path.join(runDir, "sa-test-0001.json"), "utf8"));
 		expect(raw.taskRedacted).toBeUndefined();
 	});
+
+	// 刀 0：pid / pgid 随整条 RunRecord 落盘（kill 按 sessionId 精准定位的前提）。
+	// 字段必须在类型层存在 —— 接线层 spawn 那一刻写 pid，Ctrl-C 打断时台账已有。
+	test("pid / pgid 落盘后 readRuns 能读回（Ctrl-C 打断也不丢）", () => {
+		persistRun(rec({ pid: 4242, pgid: 4242, detached: true }));
+		const raw = JSON.parse(fs.readFileSync(path.join(runDir, "sa-test-0001.json"), "utf8"));
+		expect(raw.pid).toBe(4242);
+		expect(raw.pgid).toBe(4242);
+		const back = readRuns().find((r) => r.sessionId === "sa-test-0001");
+		expect(back?.pid).toBe(4242);
+		expect(back?.pgid).toBe(4242);
+	});
 });
 
 describe("tasksLookSame 两侧脱敏（A4 审核修正）", () => {

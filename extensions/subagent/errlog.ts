@@ -195,7 +195,7 @@ export const DISK_ONLY_STAGES = new Set([
 	"board-ensure", "board-read", "cwd-missing", "feed-append", "feed-read", "healRunPerms",
 	"mapWithConcurrencyLimit", "notify-channel", "notify-stuck", "notify-terminal", "overflow-counter",
 	"playSound", "preempt-persist-run", "preempt-poll", "preempt-race-loser", "prune-run", "queueWake",
-	"crash-discovery", "readRuns", "runListener", "scope-gate", "shortcut-kill", "stdout-parse", "steer-write", "ui-notify",
+	"crash-discovery", "readRuns", "runListener", "scope-gate", "shortcut-kill", "shortcut-kill-pid", "shortcut-kill-read", "stdout-parse", "steer-write", "ui-notify",
 	// 派活预检：经 `noteGateReject` 的 `stage` 参数**变量透传**，下面那道扫描闸（只认字面量）
 	// 结构性看不见它 —— 新增同类透传 stage 时必须手动登记，否则闸被绕过且无信号。
 	"dispatch-precheck",

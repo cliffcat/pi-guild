@@ -87,18 +87,25 @@ describe("卡死检测的接线", () => {
 		expect(count("stuckWatch?.stop()")).toBe(1);
 	});
 
-	test("检出即通知主 agent，且通知走 sendMessage（桌面通知模型看不见）", () => {
-		expect(count("notifyStuck = (n: StuckNotice)")).toBe(1); // 注入（随会话重绑的那个闭包）
-		expect(count("notifyStuck = null")).toBe(1); // session_shutdown 里置空，别抱着作废的 runtime
-		expect(count("rebindStuckNotice(")).toBeGreaterThanOrEqual(2); // 启动一次 + session_start 重绑
-		expect(count("notifyStuck?.(")).toBe(1); // 调用
+	test("检出即通知主 agent：sendMessage(display) 人看得到 + followUp 模型下个边界读到", () => {
+		expect(count("notifyStuck = (n: StuckNotice)")).toBe(1);
+		expect(count("notifyStuck = null")).toBe(1);
+		expect(count("rebindStuckNotice(")).toBeGreaterThanOrEqual(2);
+		expect(count("notifyStuck?.(")).toBe(1);
 		expect(count("stuckNoticeText(")).toBe(1);
 		expect(indexSrc.includes("customType: \"subagent-stuck\"")).toBe(true);
-		// 卡死告警必须走 steer：followUp 只在「agent 要停了」才 drain，主 agent 连续干活时能排几十分钟。
-		// 实测那天 08:22:51 检出、09:12:54 才送到 —— 到时任务早已 timeout 并续跑完毕。
-		const stuckSend = indexSrc.slice(indexSrc.indexOf("subagent-stuck"), indexSrc.indexOf("subagent-stuck") + 900);
-		expect(stuckSend).toContain('deliverAs: "steer"');
-		expect(stuckSend).not.toContain('deliverAs: "followUp"');
+		// 刀 2b：不用 steer（parallel 整批阻塞期内 drain 不到，且不写 _steeringMessages）。
+		// **也不用 appendEntry**：宿主 `addCustomEntryToChat` 是 `if(!renderer) return`，
+		// 本仓没注册 registerEntryRenderer → 写了也看不见（评审实测确认）。
+		// 可见性由 `sendMessage(display: true)` 保证（走默认 custom 渲染）。
+		// 窗口锚到闭包结束，不用魔数（闭包一长就静默失去覆盖）。
+		const anchor = indexSrc.indexOf("rebindStuckNotice = (api");
+		const close = indexSrc.indexOf("\n\t};", anchor);
+		const stuckSend = indexSrc.slice(anchor, close > 0 ? close : anchor + 1200);
+		expect(stuckSend).toContain("display: true");
+		expect(stuckSend).toContain('deliverAs: "followUp"');
+		expect(stuckSend).not.toContain('deliverAs: "steer"');
+		expect(stuckSend).not.toContain("appendEntry(");
 	});
 });
 
