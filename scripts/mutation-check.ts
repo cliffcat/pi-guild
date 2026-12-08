@@ -1110,6 +1110,27 @@ const MUTANTS: Mutant[] = [
 		to: "\t\tif (arr.length === 0) arr.push(i + 1);",
 	},
 	{
+		id: "M235",
+		file: "render.ts",
+		why: "queued 也画成 ⏳ → 并发 2 派 4 个时 4 个都在转，分不出「排队」与「在跑」（用户报的「只派了 1 个」误判来源）",
+		from: '\t\t\t\t\t\tr.exitCode === -1 && r.queued\n\t\t\t\t\t\t\t? theme.fg("muted", "·")\n\t\t\t\t\t\t\t: r.exitCode === -1',
+		to: '\t\t\t\t\t\tr.exitCode === -1',
+	},
+	{
+		id: "M236",
+		file: "render.ts",
+		why: "标题不分开报 running 与 queued → 「4 running」看不出其中 2 个还在排队",
+		from: "\t\t\t\t\t\t\t? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +\n\t\t\t\t\t\t\t\t(queuedCount > 0 ? `, ${queuedCount} 排队` : \"\")",
+		to: "\t\t\t\t\t\t\t? `${successCount + failCount}/${details.results.length} done, ${placeholders} running`",
+	},
+	{
+		id: "M237",
+		file: "render.ts",
+		why: "keepWatchingRuns 恒 false → 轮询到点必停，卡住后 footer 数字冻结（用户实测卡 5m 挂十几分钟）",
+		from: '\treturn runs.some((r) => r.status === "running");',
+		to: "\treturn false;",
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

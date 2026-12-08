@@ -446,6 +446,9 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 
 			if (details.mode === "parallel") {
 				const placeholders = details.results.filter((r) => r.exitCode === -1).length;
+				// P5：排队 ≠ 在跑。并发默认 2，派 4 个时后 2 个还没 spawn —— 都画成 ⏳
+				// 会让人以为 4 个都在跑（或反过来以为漏派了）。
+				const queuedCount = details.results.filter((r) => r.exitCode === -1 && r.queued).length;
 				const successCount = details.results.filter((r) => r.exitCode !== -1 && !isFailedResult(r)).length;
 				const failCount = details.results.filter((r) => r.exitCode !== -1 && isFailedResult(r)).length;
 				// 后台派活的占位结果永远 exitCode=-1，不能算成「正在跑」——
@@ -469,7 +472,8 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 					: isPending
 						? `已派出 ${placeholders} 个，完成时自动推回`
 						: isRunning
-							? `${successCount + failCount}/${details.results.length} done, ${placeholders} running`
+							? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +
+								(queuedCount > 0 ? `, ${queuedCount} 排队` : "")
 							: `${successCount}/${details.results.length} tasks`;
 
 				if (expanded && !isRunning) {
@@ -528,13 +532,17 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 				let text = `${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`;
 				for (const r of details.results) {
 					const rIcon =
-						r.exitCode === -1
-							? theme.fg("warning", "⏳")
-							: isFailedResult(r)
-								? theme.fg("error", "✗")
-								: theme.fg("success", "✓");
+						// P5：排队中的（并发池还没轮到）用不同字形 —— 不能画成「在跑」。
+						r.exitCode === -1 && r.queued
+							? theme.fg("muted", "·")
+							: r.exitCode === -1
+								? theme.fg("warning", "⏳")
+								: isFailedResult(r)
+									? theme.fg("error", "✗")
+									: theme.fg("success", "✓");
 					const displayItems = getDisplayItems(r.messages);
-					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
+					const queuedTag = r.exitCode === -1 && r.queued ? theme.fg("muted", " · 排队") : "";
+					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}${queuedTag}`;
 					// 折叠视图也要能看出挂在哪：一行原因，不是只有个 ✗
 					if (isFailedResult(r)) {
 						const why = r.stopReason === "timeout" ? "timeout" : r.stopReason === "aborted" ? "aborted" : `exit ${r.exitCode}`;
@@ -861,4 +869,17 @@ export function statusFocus(
 	// 挑一个印出来等于给整批贴错标签。
 	const lv = running.length === 1 && pick.thinkingLevel ? ` ${pick.thinkingLevel}` : "";
 	return `${colored(displayAgent, STATUS_GLYPH.running!)} ${name} ${tail}${lv}`;
+}
+
+/**
+ * 状态栏轮询要不要继续（P4）。
+ *
+ * `watchStatusForAWhile` 的 stop timer 到点就停轮询，而**卡住期间的 refresher
+ * 正是靠这个轮询在跑** —— 没有事件就没有 `refreshStatusLine`，footer 上的
+ * 「卡 5m」会冻在第一次算出的值（用户实测：挂十几分钟还是 5m）。
+ *
+ * 所以 stop 到点时先问一句：还有 run 在跑吗？在跑就重新 arm，别停。
+ */
+export function keepWatchingRuns(runs: readonly { status: string }[]): boolean {
+	return runs.some((r) => r.status === "running");
 }

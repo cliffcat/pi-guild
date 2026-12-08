@@ -41,6 +41,7 @@ import {
 	safeNotify, mechanismNote } from "./notify.ts";
 import {
 	filterRunsForSession,
+	keepWatchingRuns,
 	statusFocus,
 	renderStatusBlock,
 	renderStatusHeader,
@@ -265,6 +266,12 @@ function watchStatusForAWhile(ui: ExtensionUIContext | null): void {
 	}
 	if (statusWatcherStop) clearTimeout(statusWatcherStop);
 	statusWatcherStop = setTimeout(() => {
+		// P4：还有 run 在跑就不停轮询 —— 卡住期间正是靠这个 refresher 在更新 footer，
+		// 停了之后「卡 5m」会冻在第一次算出的值（用户实测：挂十几分钟还是 5m）。
+		if (keepWatchingRuns([...readRuns(), ...liveRuns.values()])) {
+			watchStatusForAWhile(ui);
+			return;
+		}
 		if (statusWatcher) clearInterval(statusWatcher);
 		statusWatcher = null;
 		statusWatcherStop = null;
@@ -2862,6 +2869,8 @@ async function runSubagentInvocation({
 				task: params.tasks[i].task,
 				cwd: params.tasks[i].cwd ?? ctx.cwd,
 				exitCode: -1, // -1 = still running
+				// P5：并发池还没轮到它时先标 queued —— 界面不能把「排队」画成「在跑」。
+				queued: true,
 				messages: [],
 				stderr: "",
 				usage: { ...EMPTY_USAGE },
@@ -2870,11 +2879,17 @@ async function runSubagentInvocation({
 
 		const emitParallelUpdate = () => {
 			if (onUpdate) {
-				const running = allResults.filter((r) => r.exitCode === -1).length;
+				const queued = allResults.filter((r) => r.exitCode === -1 && r.queued).length;
+				const running = allResults.filter((r) => r.exitCode === -1 && !r.queued).length;
 				const done = allResults.filter((r) => r.exitCode !== -1).length;
 				onUpdate({
 					content: [
-						{ type: "text", text: `Parallel: ${done}/${allResults.length} done, ${running} running...` },
+						{
+							type: "text",
+							text:
+								`Parallel: ${done}/${allResults.length} done, ${running} running` +
+								(queued > 0 ? `, ${queued} queued...` : "..."),
+						},
 					],
 					details: makeDetails("parallel")([...allResults]),
 				});
@@ -2882,6 +2897,10 @@ async function runSubagentInvocation({
 		};
 
 		const results = await mapWithConcurrencyLimit(params.tasks, concurrency, async (t, index) => {
+			// P5：这一刻才真的 spawn —— 清掉 queued，界面才从「排队」变「在跑」。
+			const slot = allResults[index];
+			if (slot) slot.queued = undefined;
+			emitParallelUpdate();
 			const result = await runSingleAgent(
 				ctx.cwd,
 				dispatchDefaults,
@@ -3641,6 +3660,8 @@ async function startBackgroundInvocation({
 		cwd: normalizeCwd(t.cwd ?? ctx.cwd),
 		sessionId: sessionIds[i],
 		exitCode: -1,
+		// 后台批次：execute 已返回，成员还没起来 —— 同样不是「在跑」。
+		queued: true,
 		messages: [],
 		stderr: "",
 		usage: { ...EMPTY_USAGE },

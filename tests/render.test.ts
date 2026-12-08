@@ -9,7 +9,7 @@
  * 间距就红一片，人会习惯性改断言而不是查问题。
  */
 import { describe, expect, test } from "bun:test";
-import { finishLine, formatUsageStats, renderSubagentCall, renderSubagentResult, statusFocus } from "../extensions/subagent/render.ts";
+import { finishLine, formatUsageStats, keepWatchingRuns, renderSubagentCall, renderSubagentResult, statusFocus } from "../extensions/subagent/render.ts";
 
 /** 只回原文，不带颜色转义 —— 断言里就能直接看到文本。 */
 const theme: any = { fg: (_c: string, t: string) => t, bold: (t: string) => t, dim: (t: string) => t };
@@ -245,5 +245,57 @@ describe("档位可见性（B3）", () => {
 		expect(out).toContain("worker");
 		expect(out).toContain("xhigh");
 		expect(statusFocus([{ ...running[0]!, thinkingLevel: undefined }], new Map(), (ms) => String(ms))).not.toContain("high");
+	});
+});
+
+describe("renderResult — 排队 vs 在跑（P5）", () => {
+	// 用户现场：「本来派 3 个，结果只看到 1 个在动」/「派 4 个只出来 1 个」。
+	// 真因：`exitCode === -1` 把「还没轮到」和「已 spawn 在跑」画成同一个 ⏳。
+	// 并发默认 2，派 4 个时后 2 个是排队 —— 界面上 4 个 ⏳ 看起来像「4 个都在跑」，
+	// 而实际只起 2 个；反过来也让人以为「漏派了」。
+	test("queued 的成员不能画成 ⏳（那是「在跑」）", () => {
+		const out = paint({
+			content: [],
+			details: details(
+				[run({ exitCode: -1 }), run({ agent: "verifier", exitCode: -1, queued: true })],
+				{ mode: "parallel" },
+			),
+		});
+		expect(out).toContain("⏳");
+		expect(out).toContain("排队");
+		// **图标那一处单独钉**：只断言「含排队」时，变异把 queued 也画成 ⏳ 照样绿
+		// （排队标记是另一行字加上的）—— 实测 M235 存活。
+		expect(out).toContain("─── verifier · · 排队");
+		expect(out).not.toContain("─── verifier ⏳");
+	});
+
+	test("标题要分开报 running 与 queued（只有一个数时看不出来）", () => {
+		const out = paint({
+			content: [],
+			details: details(
+				[
+					run({ exitCode: -1 }),
+					run({ agent: "verifier", exitCode: -1, queued: true }),
+					run({ agent: "planner", exitCode: -1, queued: true }),
+				],
+				{ mode: "parallel" },
+			),
+		});
+		expect(out).toContain("1 running");
+		expect(out).toContain("2 排队");
+	});
+});
+
+describe("footer 轮询续命（P4）", () => {
+	// 用户现场：「状态栏写着卡 5m，挂十几分钟还是 5m」。
+	// 真因：`watchStatusForAWhile` 只在**终态**调用，stop timer 2 秒后停轮询；
+	// 卡住期间没有任何事件触发 refreshStatusLine → 数字冻在第一次算出的值。
+	test("还有 running 的 run 时必须继续轮询", () => {
+		expect(keepWatchingRuns([{ status: "running" }, { status: "done" }])).toBe(true);
+	});
+
+	test("全是终态才允许停", () => {
+		expect(keepWatchingRuns([{ status: "done" }, { status: "failed" }])).toBe(false);
+		expect(keepWatchingRuns([])).toBe(false);
 	});
 });
