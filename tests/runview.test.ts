@@ -74,3 +74,27 @@ describe("接线：footer 必须真的用它（纯函数对了但没接 = 白改
 		expect(src).not.toContain("onDisk.get(id) ?? liveRuns.get(id)");
 	});
 });
+
+describe("静默期也要把 lastTool 写出去（不然 footer 没东西可计时）", () => {
+	// 探针实测（2026-12-08 12:56）：派 `sleep 12`，`tool_execution_start` 收到了
+	// （toolName=bash），但之后 8 秒 `liveRuns` 里 `lastTool` 一直是空 ——
+	// 因为 `syncRun` 有 2 秒写盘节流，而工具执行期间**一个事件都不发**，
+	// 没有任何东西去触发下一次写入。footer 于是只能显示「思考中」。
+	// 这与 2026-11-12「挂 82 分钟看不见」同源。
+	const src = readFileSync(join(import.meta.dir, "..", "extensions/subagent/index.ts"), "utf8");
+
+	test("touch 支持 force 并把它传给 syncRun", () => {
+		expect(src).toContain("const touch = (force = false) => {");
+		expect(src).toContain("syncRun(undefined, force);");
+	});
+
+	test("tool_execution_start / end 都 force（起止那一刻界面必须立刻变）", () => {
+		const at = src.indexOf('case "tool_execution_start"');
+		const end = src.indexOf('case "tool_execution_end"');
+		const afterEnd = src.indexOf("\n\t\t\t\t}", end);
+		const startBlock = src.slice(at, end);
+		const endBlock = src.slice(end, afterEnd > 0 ? afterEnd : end + 900);
+		expect(startBlock).toContain("touch(true)");
+		expect(endBlock).toContain("touch(true)");
+	});
+});

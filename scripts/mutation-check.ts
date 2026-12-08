@@ -1214,6 +1214,20 @@ const MUTANTS: Mutant[] = [
 		to: '.map((id) => onDisk.get(id) ?? liveRuns.get(id))',
 	},
 	{
+		id: "M249",
+		file: "index.ts",
+		why: "tool_execution_start 不 force → 静默期内 lastTool 写不出去，footer 永远是「思考中」，没东西可计时（探针实测 8 秒仍是 tool=-）",
+		from: '\t\t\t\t\t\t// force\uff1a\u5de5\u5177\u540d\u5b57\u521a\u53d8\uff0c\u754c\u9762\u8981\u7acb\u523b\u770b\u5230\u300c\u5728\u8dd1\u4ec0\u4e48\u300d\uff08\u5426\u5219\u9759\u9ed8\u671f\u5185\u6c38\u8fdc\u662f\u7a7a\uff09\n\t\t\t\t\t\ttouch(true);',
+		to: '\t\t\t\t\t\ttouch();',
+	},
+	{
+		id: "M250",
+		file: "index.ts",
+		why: "touch 丢掉 force 参数 → 起止那两处 force 白写，静默期还是不更新",
+		from: '\t\t\t\tsyncRun(undefined, force);',
+		to: '\t\t\t\tsyncRun();',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

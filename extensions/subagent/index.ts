@@ -1324,10 +1324,20 @@ async function runSingleAgentOnce(
 				setTimeout(() => signalTree("SIGKILL"), 5000).unref();
 			};
 
-			const touch = () => {
+			/**
+			 * `force` 绕过 2 秒写盘节流。
+			 *
+			 * **工具起止必须 force**：`lastTool` 在 `tool_execution_start` 设、
+			 * `tool_execution_end` 清，而工具执行期间子进程**一个事件都不发**
+			 * （`sleep 12` 就是 12 秒零输出）。靠事件驱动的 `syncRun` 于是永远停在
+			 * 上一个快照 —— `liveRuns` / 台账里的 `lastTool` 一直是空，footer 只能显示
+			 * 「思考中」，没东西可计时（2026-12-08 探针实测：设了 bash 之后 8 秒仍是 `tool=-`）。
+			 * 这与 2026-11-12「挂 82 分钟看不见」同源：静默期没有任何东西会来问一句。
+			 */
+			const touch = (force = false) => {
 				heardEvent = true;
 				currentResult.lastActivityAt = Date.now();
-				syncRun();
+				syncRun(undefined, force);
 			};
 
 			/** 非 JSON 行的记录配额（每子进程 3 条）。 */
@@ -1362,7 +1372,8 @@ async function runSingleAgentOnce(
 						currentResult.toolCalls = (currentResult.toolCalls ?? 0) + 1;
 						const name = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof name === "string" && name) currentResult.lastTool = name;
-						touch();
+						// force：工具名字刚变，界面要立刻看到「在跑什么」（否则静默期内永远是空）
+						touch(true);
 						return;
 					}
 					case "tool_execution_end": {
@@ -1376,7 +1387,8 @@ async function runSingleAgentOnce(
 						const doneName = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof doneName === "string" && doneName) currentResult.lastToolDone = doneName;
 						currentResult.lastTool = undefined;
-						touch();
+						// force 同上：清空这一下也得立刻落到界面上
+						touch(true);
 						return;
 					}
 				}
