@@ -93,19 +93,23 @@ describe("卡死检测的接线", () => {
 		expect(count("rebindStuckNotice(")).toBeGreaterThanOrEqual(2);
 		expect(count("notifyStuck?.(")).toBe(1);
 		expect(count("stuckNoticeText(")).toBe(1);
-		expect(indexSrc.includes("customType: \"subagent-stuck\"")).toBe(true);
-		// 刀 2b：不用 steer（parallel 整批阻塞期内 drain 不到，且不写 _steeringMessages）。
-		// **也不用 appendEntry**：宿主 `addCustomEntryToChat` 是 `if(!renderer) return`，
-		// 本仓没注册 registerEntryRenderer → 写了也看不见（评审实测确认）。
-		// 可见性由 `sendMessage(display: true)` 保证（走默认 custom 渲染）。
+		// 档 B（2026-12-08 用户拍板）：可见性与上下文投递**走两条通道**。
+		// 刀 2b 时期只用 sendMessage(display:true)，但那是 custom message，**进模型上下文** ——
+		// 违反需求原文「渲染进对话流但不进模型上下文」。现在改成：
+		//   appendEntry(STUCK_CUSTOM_TYPE) → 可见、持久、不进上下文（靠 registerEntryRenderer 渲染）
+		//   sendMessage(display:false, followUp) → 进上下文，turn 结束投递
+		// 两处都用常量，别写字面量（写死的话改常量时这里静默漂）。
 		// 窗口锚到闭包结束，不用魔数（闭包一长就静默失去覆盖）。
 		const anchor = indexSrc.indexOf("rebindStuckNotice = (api");
 		const close = indexSrc.indexOf("\n\t};", anchor);
-		const stuckSend = indexSrc.slice(anchor, close > 0 ? close : anchor + 1200);
-		expect(stuckSend).toContain("display: true");
+		const stuckSend = indexSrc.slice(anchor, close > 0 ? close : anchor + 1600);
+		expect(stuckSend).toContain("appendEntry(STUCK_CUSTOM_TYPE");
+		expect(stuckSend).toContain("display: false");
+		expect(stuckSend).not.toContain("display: true");
 		expect(stuckSend).toContain('deliverAs: "followUp"');
 		expect(stuckSend).not.toContain('deliverAs: "steer"');
-		expect(stuckSend).not.toContain("appendEntry(");
+		// renderer 注册在别处（工具注册之前），单独钉 —— 没有它 appendEntry 完全不渲染
+		expect(indexSrc).toContain("registerEntryRenderer(STUCK_CUSTOM_TYPE");
 	});
 });
 

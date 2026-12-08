@@ -111,7 +111,7 @@ import {
 } from "./release.ts";
 import { appendFeed, makeFeedEntry } from "./feed.ts";
 import { batchScopeGate, collectScopedTasks, crossBatchGate, scopeList } from "./scope.ts";
-import { stuckInfo, stuckNoticeText, watchStuck, type StuckNotice } from "./stuck.ts";
+import { STUCK_CUSTOM_TYPE, stuckEntryLines, stuckInfo, stuckNoticeText, watchStuck, type StuckNotice } from "./stuck.ts";
 import { type AgentConfig, type BaselineEntry, type ConfigIssue, agentKey, buildChildArgs, type AgentScope, ChildSlots, childEnv, childExcludeTools, currentOrigin, discoverAgents, hiddenAgentNote, hiddenTeamsNote, normalizeBaseline, resolveAgent, resolveChildTools, resolveModelThinking, resolvePiInvocation, roleModelsMode, shouldRegisterTools, splitResumeInputs, stripDynamicProvider, truncateDetailArg, unknownAgentReasons, validModelSpec, validThinkingLevel, envReadOnly } from "./agents.ts";
 import {
 	budgetNote,
@@ -3857,9 +3857,26 @@ export default function (pi: ExtensionAPI) {
 			// 没注册 `registerEntryRenderer` 就完全不渲染（本仓 0 命中）—— 写了也看不见。
 			// **不用 steer**：它在 parallel 整批阻塞期内 drain 不到（要等当前 tool call
 			// 结束 = 整批结束），且不写 _steeringMessages，连抢占都不触发。
+			// 档 B：**两件事分开做**，各用各的通道。
+			// 1. appendEntry → 写进对话流。持久、可见、**不进模型上下文**
+			//    （靠下面注册的 renderer 渲染；customType 必须与它一致，漂了就静默不画）。
+			// 2. sendMessage(display:false) → 进模型上下文，turn 结束后投递。
+			//    display 关掉是因为 1 已经画过了，开着会重复两遍。
+			try {
+				api.appendEntry(STUCK_CUSTOM_TYPE, {
+					agent: n.agent,
+					sessionId: n.sessionId,
+					elapsed: formatElapsed(n.idleMs),
+					detail:
+						`${n.turns} 轮 / ${n.toolCalls} 工具` +
+						(n.stuckTool ? `，卡在 ${n.stuckTool} 里` : n.lastToolDone ? `，最后一个工具 ${n.lastToolDone}` : ""),
+				});
+			} catch (err) {
+				logMechanismError("notify-stuck-entry", err, { sessionId: n.sessionId, agent: n.agent });
+			}
 			try {
 				api.sendMessage(
-					{ customType: "subagent-stuck", content: stuckNoticeText(n, formatElapsed), display: true },
+					{ customType: STUCK_CUSTOM_TYPE, content: stuckNoticeText(n, formatElapsed), display: false },
 					{ triggerTurn: true, deliverAs: "followUp" },
 				);
 			} catch (err) {
@@ -3868,6 +3885,34 @@ export default function (pi: ExtensionAPI) {
 		};
 	};
 	rebindStuckNotice(pi);
+
+	// 卡死告警的 TUI 渲染器（档 B）。**没有它 appendEntry 写了也不显示** ——
+	// 宿主 `addCustomEntryToChat` 首行是 `if (!renderer) return`。
+	// 无条件注册：非 TUI 会话（`pi -p` / RPC）根本没有渲染路径，注册了也不消费，
+	// 反而不注册会让 TUI 端静默少一块。
+	pi.registerEntryRenderer(STUCK_CUSTOM_TYPE, (entry, { expanded }, theme) => {
+		const data = (entry.data ?? {}) as {
+			agent?: string;
+			sessionId?: string;
+			elapsed?: string;
+			detail?: string;
+		};
+		const lines = stuckEntryLines(
+			{
+				agent: String(data.agent ?? "?"),
+				sessionId: String(data.sessionId ?? "?"),
+				elapsed: String(data.elapsed ?? "?"),
+				detail: String(data.detail ?? ""),
+			},
+			expanded,
+		);
+		const box = new Container();
+		lines.forEach((line, i) => {
+			if (i > 0) box.addChild(new Spacer(0));
+			box.addChild(new Text(i === 0 ? theme.fg("warning", line) : theme.fg("muted", line)));
+		});
+		return box;
+	});
 
 	const bootIndex = bootDiscovery.index;
 	const bootTeams = [...new Set(bootAgents.filter((a) => a.team).map((a) => a.team as string))].sort();

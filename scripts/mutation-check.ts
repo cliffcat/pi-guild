@@ -1151,6 +1151,27 @@ const MUTANTS: Mutant[] = [
 		to: '\treturn `## ${head}${cat} · ${i.roles.length} 人`;',
 	},
 	{
+		id: "M240",
+		file: "stuck.ts",
+		why: "stuckEntryLines 不过 oneLine → 子进程 stdout 里的换行串进对话流（布局破坏 + 注入面）",
+		from: '\tconst head =\n\t\t`\u26a0 \u5b50\u4efb\u52a1\u5361\u4f4f\uff1a${oneLine(d.agent)} \u00b7 ${oneLine(d.elapsed)} \u00b7 ${oneLine(d.detail)}` +\n\t\t`\\n   sessionId: ${oneLine(d.sessionId)}`;',
+		to: '\tconst head =\n\t\t`\u26a0 \u5b50\u4efb\u52a1\u5361\u4f4f\uff1a${d.agent} \u00b7 ${d.elapsed} \u00b7 ${d.detail}` +\n\t\t`\\n   sessionId: ${d.sessionId}`;',
+	},
+	{
+		id: "M241",
+		file: "index.ts",
+		why: "appendEntry 与 registerEntryRenderer 的 type 漂开 → 宿主 `if (!renderer) return` 静默不渲染（这条 bug 真实发生过）",
+		from: 'pi.registerEntryRenderer(STUCK_CUSTOM_TYPE,',
+		to: 'pi.registerEntryRenderer("subagent-stuck-v2",',
+	},
+	{
+		id: "M242",
+		file: "index.ts",
+		why: "sendMessage 把 display 开回来 → 告警进模型上下文（违反需求「可见但不进上下文」）且与 appendEntry 重复渲染两遍",
+		from: 'content: stuckNoticeText(n, formatElapsed), display: false',
+		to: 'content: stuckNoticeText(n, formatElapsed), display: true',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

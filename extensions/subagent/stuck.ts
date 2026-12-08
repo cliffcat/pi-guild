@@ -192,6 +192,47 @@ function oneLine(v: string): string {
 }
 
 /**
+ * 卡死告警的 customType —— **三处共用**：
+ * `pi.registerEntryRenderer`、`pi.appendEntry`、`pi.sendMessage` 的 customType。
+ *
+ * 为什么抽成常量：三处漂一个就是静默失效 —— 宿主 `addCustomEntryToChat` 首行是
+ * `if (!renderer) return`，type 对不上就什么都不画。这个 bug 2026-12-08 真的发生过：
+ * 代码写了、测试全绿、界面上一个字都没有。
+ */
+export const STUCK_CUSTOM_TYPE = "subagent-stuck";
+
+/** appendEntry 里持久化的数据。TUI 渲染只用它，不进模型上下文。 */
+export interface StuckEntryData {
+	agent: string;
+	sessionId: string;
+	/** 已经多久没输出，渲染时已格式化（renderer 拿不到 formatElapsed）。 */
+	elapsed: string;
+	/** 「3 轮 / 12 工具，卡在 bash 里」。 */
+	detail: string;
+}
+
+/**
+ * TUI 渲染用的正文行。
+ *
+ * 单独成纯函数而不是写在 renderer 里：renderer 返回 TUI Component，
+ * 断言要么依赖 pi-tui 运行时、要么退化成「能跑就行」；而这个函数能被逐字钉住。
+ *
+ * **所有字段都过 oneLine**：`agent` 与 `detail` 里有子进程 stdout 来的内容，
+ * 换行会破坏对话流布局，也是跨信任边界的注入面（同 `stuckNoticeText` 的理由）。
+ */
+export function stuckEntryLines(d: StuckEntryData, expanded = false): string[] {
+	// sessionId 放收起态：这是用户看一眼就能抄去续跑的钥匙，藏进展开里等于没有。
+	const head =
+		`⚠ 子任务卡住：${oneLine(d.agent)} · ${oneLine(d.elapsed)} · ${oneLine(d.detail)}` +
+		`\n   sessionId: ${oneLine(d.sessionId)}`;
+	if (!expanded) return head.split("\n");
+	return [
+		...head.split("\n"),
+		"   工具还挂着时 continue 与重派都会被双写者闸拒：先 subagent_status 看明细，等它超时收尾再 subagent_continue。",
+	];
+}
+
+/**
  * 告警正文。写成纯函数是为了能断言「该说的都说了」—— 这条消息是主 agent 唯一的
  * 线索来源，少一句它就不知道能续跑。
  */

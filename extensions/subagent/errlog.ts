@@ -193,7 +193,7 @@ export const DISK_ONLY_STAGES = new Set([
 	// 溢出时把真信号挤成 `droppedCount`。与 `prune-run` 同一个坑。
 	"internal",
 	"board-ensure", "board-read", "cwd-missing", "feed-append", "feed-read", "healRunPerms",
-	"mapWithConcurrencyLimit", "notify-channel", "notify-stuck", "notify-terminal", "overflow-counter",
+	"mapWithConcurrencyLimit", "notify-channel", "notify-stuck", "notify-stuck-entry", "notify-terminal", "overflow-counter",
 	"playSound", "preempt-persist-run", "preempt-poll", "preempt-race-loser", "prune-run", "queueWake",
 	"crash-discovery", "readRuns", "runListener", "scope-gate", "shortcut-kill", "shortcut-kill-pid", "shortcut-kill-read", "stdout-parse", "steer-write", "ui-notify",
 	// 派活预检：经 `noteGateReject` 的 `stage` 参数**变量透传**，下面那道扫描闸（只认字面量）
