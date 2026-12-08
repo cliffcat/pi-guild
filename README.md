@@ -28,7 +28,7 @@ subagent_collect    fetch results of background runs
 subagent_continue   resume a failed run in its original session
 ```
 
-**Verified by tests, not claims:** `bun run test` → 893 passing, 0 failing across 36 files. `bun scripts/mutation-check.ts` injects 218 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 899 passing, 0 failing across 36 files. `bun scripts/mutation-check.ts` injects 220 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 

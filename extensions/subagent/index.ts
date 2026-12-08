@@ -112,7 +112,7 @@ import {
 import { appendFeed, makeFeedEntry } from "./feed.ts";
 import { batchScopeGate, collectScopedTasks, crossBatchGate, scopeList } from "./scope.ts";
 import { STUCK_CUSTOM_TYPE, stuckEntryLines, stuckInfo, stuckNoticeText, watchStuck, type StuckNotice } from "./stuck.ts";
-import { type AgentConfig, type BaselineEntry, type ConfigIssue, agentKey, buildChildArgs, type AgentScope, ChildSlots, childEnv, childExcludeTools, currentOrigin, discoverAgents, hiddenAgentNote, hiddenTeamsNote, normalizeBaseline, resolveAgent, resolveChildTools, resolveModelThinking, resolvePiInvocation, roleModelsMode, shouldRegisterTools, splitResumeInputs, stripDynamicProvider, truncateDetailArg, unknownAgentReasons, validModelSpec, validThinkingLevel, envReadOnly } from "./agents.ts";
+import { type AgentConfig, type BaselineEntry, type ConfigIssue, agentFixSuggestion, agentKey, buildChildArgs, type AgentScope, ChildSlots, childEnv, childExcludeTools, currentOrigin, discoverAgents, hiddenAgentNote, hiddenTeamsNote, normalizeBaseline, resolveAgent, resolveChildTools, resolveModelThinking, resolvePiInvocation, roleModelsMode, shouldRegisterTools, splitResumeInputs, stripDynamicProvider, truncateDetailArg, unknownAgentReasons, validModelSpec, validThinkingLevel, envReadOnly } from "./agents.ts";
 import {
 	budgetNote,
 	decideTimeoutAction,
@@ -860,7 +860,10 @@ async function runSingleAgentOnce(
 		const hiddenNote = hiddenAgentNote(dispatchDefaults.hiddenByOrigin ?? [], agentName, opts?.team);
 		const reason = lookup.ambiguous
 			? `Agent "${agentName}" is ambiguous (${lookup.ambiguous.map((a) => `"${agentKey(a)}"`).join(", ")}). Pass team to disambiguate.`
-			: `Unknown agent: "${agentName}"${opts?.team ? ` in team "${opts.team}"` : ""}. Available: ${available}.${hiddenNote}`;
+			: `Unknown agent: "${agentName}"${opts?.team ? ` in team "${opts.team}"` : ""}. Available: ${available}.${hiddenNote}` +
+				// 与 batch 预检共用同一份建议：两条路径漂成两套文案时，用户换个模式又踩一遍
+				// （实测 single 只给 Available 列表，没有「改成 X」）。
+				agentFixSuggestion(agents, agentName, opts?.team);
 		// 这里**故意不用** `failureResult()`：它必填 stopReason，而这个分支原本就
 		// 不设 stopReason/errorMessage（渲染不会多打 `[unknown-agent]` 标签、
 		// describeFailure 也维持「退出码 1」的文案）。硬套构造器会改掉这两处输出。

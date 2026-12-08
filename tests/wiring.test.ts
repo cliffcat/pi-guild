@@ -609,6 +609,9 @@ describe("台账 agent 口径：规范 key（team/name）", () => {
 			// 报错正文的两行随 `agentKey` 替换变化，用稳定的前缀锚（不是整行，因为 available 那段会被重排）
 			'? `Agent "${agentName}" is ambiguous ...',
 			': `Unknown agent: "${agentName}" ...',
+			// 错名修复建议：与 batch 预检共用 `agentFixSuggestion`（实测 single 路径
+			// 原来只给 Available 列表、没有「改成 X」—— 用户换个模式又踩一遍）
+			"agentFixSuggestion(agents, agentName, opts?.team);",
 		];
 		// ` ...` 结尾 = 前缀锚（该行尾部会随排版变化）；`(` 结尾的常量行同理。
 		const unexpected = hits.filter((l) => !allowed.some((a) => (a.endsWith(" ...") ? l.startsWith(a.slice(0, -4)) : a.endsWith("(") ? l.startsWith(a) : l === a)));

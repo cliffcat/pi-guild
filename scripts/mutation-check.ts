@@ -1172,6 +1172,20 @@ const MUTANTS: Mutant[] = [
 		to: 'content: stuckNoticeText(n, formatElapsed), display: true',
 	},
 	{
+		id: "M243",
+		file: "agents.ts",
+		why: "agentFixSuggestion 恒返回空串 → single 路径只剩 Available 列表，用户换个模式又踩一遍（实测就是这个形态）",
+		from: '\treturn guess ? `\\n**\u628a agent \u6539\u6210 "${guess}"\uff0c\u5176\u4f59\u53c2\u6570\u4e0d\u7528\u52a8\u5c31\u80fd\u91cd\u6d3e\u3002**` : "";',
+		to: '\treturn "";',
+	},
+	{
+		id: "M244",
+		file: "index.ts",
+		why: "single 路径不调 agentFixSuggestion → 与 batch 预检漂成两套文案（M243 的上游，单独钉住接线）",
+		from: '\t\t\t\tagentFixSuggestion(agents, agentName, opts?.team);',
+		to: "\t\t\t\t\"\";",
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

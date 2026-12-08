@@ -813,6 +813,28 @@ function availableNames(agents: AgentConfig[], wanted: string, team?: string): s
 }
 
 /**
+ * 错名的修复建议 —— **single 与 batch 两条路径共用**。
+ *
+ * 为什么抽出来：两条路径各写一份文案，实测漂成了
+ * 「batch 有『改成 X』、single 只给 Available 列表」—— 用户换个模式又踩一遍。
+ *
+ * 返回带换行的整句，或空串（没有高置信候选时宁可不建议）。
+ */
+export function agentFixSuggestion(
+	pool: readonly { name: string; team?: string }[],
+	want: string,
+	team?: string,
+): string {
+	if (!want) return "";
+	const rows = pool.filter((a) => !team || a.team === team).map((a) => ({
+		key: a.team ? `${a.team}/${a.name}` : a.name,
+		label: a.team ? `${a.team}/${a.name}` : a.name,
+	}));
+	const guess = bestGuess(rows, want);
+	return guess ? `\n**把 agent 改成 "${guess}"，其余参数不用动就能重派。**` : "";
+}
+
+/**
  * 唯一高置信候选 —— 只在前缀 / 包含关系成立且**只有一个**命中时给。
  *
  * 为什么不做编辑距离：`tester` / `verifier` 这类语义相近但字面无关的错名，编辑距离也

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * agents.ts 的行为契约。
  *
@@ -48,6 +50,7 @@ const {
 	hiddenAgentNote,
 	hiddenTeamsNote,
 	resolvePiInvocation,
+	agentFixSuggestion,
 } = await import("../extensions/subagent/agents.ts");
 
 /** 只看候选区：reason 开头的错名回显本身含目标子串，直接 toContain 会假绿。 */
@@ -2142,5 +2145,47 @@ describe("bestGuess 唯一性（M238）", () => {
 	test("两个候选都命中 → 不建议", () => {
 		const r = unknownAgentReasons(roster, [{ label: "tasks[0]", agent: "revie", team: "t" }]);
 		expect(r[0]!.reason).not.toContain("改成");
+	});
+});
+
+describe("agentFixSuggestion —— 两条路径共用（single 与 batch 都得给改法）", () => {
+	// 实测：single 模式派 `oracle`，报错只有 Available 列表，没有「改成 X」；
+	// 而 batch 预检有。同一个坑两套文案 = 用户换个模式又踩一遍。
+	const pool = [
+		{ name: "architect-reviewer", team: "pi-dev-team" },
+		{ name: "reviewer", team: "pi-dev-team" },
+		{ name: "worker", team: "pi-dev-team" },
+	];
+
+	test("唯一高置信候选 → 给可抄的改法（带 team 前缀，single 要完整 key）", () => {
+		const s = agentFixSuggestion(pool, "architect", "pi-dev-team");
+		expect(s).toContain("改成");
+		expect(s).toContain("architect-reviewer");
+	});
+
+	test("无候选 → 空串（不许瞎猜）", () => {
+		expect(agentFixSuggestion(pool, "zzzqqq", "pi-dev-team")).toBe("");
+	});
+
+	test("多候选 → 空串", () => {
+		expect(agentFixSuggestion([{ name: "review", team: "t" }, { name: "reviewer", team: "t" }], "revie", "t")).toBe("");
+	});
+});
+
+describe("两条路径用同一个判据（不是各写一套）", () => {
+	const src = readFileSync(join(import.meta.dir, "..", "extensions/subagent/agents.ts"), "utf8");
+	const idx = readFileSync(join(import.meta.dir, "..", "extensions/subagent/index.ts"), "utf8");
+
+	test("batch 预检与 agentFixSuggestion 都调 bestGuess", () => {
+		// 各写一套的概率就在「文案一样但判据不同」上 —— 用户换个模式又踩一遍。
+		expect((src.match(/bestGuess\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
+	});
+
+	test("single 路径调 agentFixSuggestion（不是自己拼一句）", () => {
+		expect(idx).toContain("agentFixSuggestion(agents, agentName, opts?.team)");
+	});
+
+	test("文案只有一个来源：不许在 index.ts 里手写「改成」", () => {
+		expect(idx).not.toContain("把 agent 改成");
 	});
 });
