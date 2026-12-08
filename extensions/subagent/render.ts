@@ -883,3 +883,21 @@ export function statusFocus(
 export function keepWatchingRuns(runs: readonly { status: string }[]): boolean {
 	return runs.some((r) => r.status === "running");
 }
+
+/**
+ * `subagent_list` 摘要模式的一行：团队 + 该团全部角色名。
+ *
+ * 为什么把角色名放进摘要：不带 team 时原来只返回「N 个团队。要成员明细就传 team。」
+ * 模型不逐个调 N 次就查不到角色名，于是凭先验编（`oracle` / `architect` / `debugger`）。
+ * 实测全量 147 个角色约 3089 字符 ≈ 883 tokens，只在模型主动调时付一次。
+ */
+export function teamSummaryLine(i: {
+	team: string;
+	roles: readonly string[];
+	title?: string;
+	category?: string;
+}): string {
+	const head = i.title ? `${i.team} 「${i.title}」` : i.team;
+	const cat = i.category ? ` · ${i.category}` : "";
+	return `## ${head}${cat} · ${i.roles.length} 人\n  ${i.roles.join(", ")}`;
+}

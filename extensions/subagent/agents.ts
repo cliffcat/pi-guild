@@ -758,7 +758,14 @@ function availableNames(agents: AgentConfig[], wanted: string, team?: string): s
 		key: agentKey(a),
 		label: team || dup.get(a.name) === 1 ? a.name : agentKey(a),
 	}));
-	if (team || rows.length <= AVAILABLE_NAMES_CAP) return rows.map((r) => r.label).join(", ");
+	if (team || rows.length <= AVAILABLE_NAMES_CAP) {
+		const poolRoles = new Set(pool.map((a) => a.name.toLowerCase()));
+		const guess = bestGuess(rows, rolePartOf(wanted, poolRoles));
+		return (
+			rows.map((r) => r.label).join(", ") +
+			(guess ? `\n**把 agent 改成 "${guess}"，其余参数不用动就能重派。**` : "")
+		);
+	}
 
 	// 候选池当裁判：挑出最像真实角色名的那一段（见 rolePartOf 的注释）。
 	const poolRoles = new Set(pool.map((a) => a.name.toLowerCase()));
@@ -796,7 +803,35 @@ function availableNames(agents: AgentConfig[], wanted: string, team?: string): s
 		return a.label.localeCompare(b.label);
 	});
 	const shown = sorted.slice(0, AVAILABLE_NAMES_CAP).map((r) => r.label);
-	return `${shown.join(", ")} …（共 ${rows.length} 个，用 subagent_list 看全部）`;
+	const guess = bestGuess(rows, want);
+	return (
+		`${shown.join(", ")} …（共 ${rows.length} 个，用 subagent_list 看全部）` +
+		// 只丢一个候选清单，模型要从 7 个里自己挑 → 实测重试 2-5 轮。
+		// 有唯一高置信候选时直接把改法写出来（用户报的 60-70% 出错率主要烧在这）。
+		(guess ? `\n**把 agent 改成 "${guess}"，其余参数不用动就能重派。**` : "")
+	);
+}
+
+/**
+ * 唯一高置信候选 —— 只在前缀 / 包含关系成立且**只有一个**命中时给。
+ *
+ * 为什么不做编辑距离：`tester` / `verifier` 这类语义相近但字面无关的错名，编辑距离也
+ * 选不出正确答案，硬凑只会把模型引到错角色上。宁可不建议。
+ *
+ * 判据与 `availableNames` 的排序同源（角色名前缀 > 包含），只是这里额外要求唯一。
+ */
+function bestGuess(rows: readonly { key: string; label: string }[], want: string): string | null {
+	if (!want) return null;
+	const roleOf = (key: string): string => key.toLowerCase().split("/").pop() ?? "";
+	const hits = rows.filter((r) => {
+		const role = roleOf(r.key);
+		return role.startsWith(want) || role.includes(want) || want.includes(role);
+	});
+	if (hits.length !== 1) return null;
+	const only = hits[0]!;
+	// 错名本身太短（`qa`）时「包含」关系几乎处处成立，不猜。
+	if (want.length < 3) return null;
+	return only.label;
 }
 
 /**

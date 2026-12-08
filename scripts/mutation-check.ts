@@ -1131,6 +1131,20 @@ const MUTANTS: Mutant[] = [
 		to: "\treturn false;",
 	},
 	{
+		id: "M238",
+		file: "agents.ts",
+		why: "bestGuess 不要求唯一命中 → 有多个前缀候选时乱给「改成 X」，把模型引到错角色",
+		from: "\tif (hits.length !== 1) return null;",
+		to: "\tif (hits.length < 1) return null;",
+	},
+	{
+		id: "M239",
+		file: "render.ts",
+		why: "teamSummaryLine 不列角色名 → subagent_list 摘要仍是「N 人」空壳，模型凭先验编 oracle/architect",
+		from: '\treturn `## ${head}${cat} · ${i.roles.length} 人\\n  ${i.roles.join(", ")}`;',
+		to: '\treturn `## ${head}${cat} · ${i.roles.length} 人`;',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

@@ -43,6 +43,7 @@ import {
 	filterRunsForSession,
 	keepWatchingRuns,
 	statusFocus,
+	teamSummaryLine,
 	renderStatusBlock,
 	renderStatusHeader,
 	renderRunHeadRow,
@@ -4137,7 +4138,7 @@ export default function (pi: ExtensionAPI) {
 			bootLoose.length ? `Agents without a team: ${bootLoose.join(", ")}.` : "",
 			bootTeams.length ? `Teams: ${bootTeamDetail}.` : "",
 			bootTeams.length
-				? "Call subagent_list for team members and what each role does; pass team to scope the lookup."
+				? "Role names are **team-specific**: pi-dev-team has reviewer / verifier / worker / architect-reviewer / planner / scout, not architect / tester / debugger / developer. If the name you want is not in the team list above, call `subagent_list` (no team) to get every role name before dispatching — guessing costs a rejected batch and a full retry."
 				: "",
 			// 可发现性：`subagent_tell` 是独立工具，只靠自己的描述没有被调用的场景。
 			// 真实数据：18 次抢占（用户经常插话打断），steer 一次都没用过 ——
@@ -4445,7 +4446,13 @@ renderResult: renderSubagentResult,
 			for (const t of teams) {
 				const roles = groups.get(t) ?? [];
 				const meta = index?.teams?.[t];
-				out.push(`## ${t}${meta?.title ? ` 「${meta.title}」` : ""} · ${meta?.category ?? "未分类"} · ${roles.length} 人`);
+				// 摘要模式也列出角色名：不带 team 时原来只有「N 个团队」，模型不逐个
+				// 调 N 次就查不到角色 —— 那正是它凭先验编 oracle/architect 的原因。
+				out.push(
+					params.team || params.category
+						? `## ${t}${meta?.title ? ` 「${meta.title}」` : ""} · ${meta?.category ?? "未分类"} · ${roles.length} 人`
+						: teamSummaryLine({ team: t, roles: roles.map((r) => r.name), title: meta?.title, category: meta?.category }),
+				);
 				if (meta?.description) out.push(clamp(meta.description, 200));
 				if (params.team) {
 					if (meta?.lead) out.push(`  主理人: ${meta.lead}`);
@@ -4459,7 +4466,7 @@ renderResult: renderSubagentResult,
 				for (const r of loose) out.push(`  - ${r.name}: ${clamp(r.description)}`);
 			}
 
-			const hint = teams.length > 1 ? `\n\n（${teams.length} 个团队。要成员明细就传 team。）` : "";
+			const hint = teams.length > 1 ? `\n\n（以上是全部 ${teams.length} 个团队与角色名。要每个角色的简介就传 team。）` : "";
 			return { content: [{ type: "text", text: out.join("\n").trimEnd() + hint + hiddenNote }], details: undefined };
 		},
 	});

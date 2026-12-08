@@ -2098,3 +2098,49 @@ describe("classifyOutcome — 优先级（QA 补）", () => {
 		expect(o.status).toBe("failed");
 	});
 });
+
+describe("错名修复建议（角色名 60-70% 出错率）", () => {
+	// 用户现场：模型写 `oracle` / `architect` / `debugger` / `tester`，pi-dev-team 里
+	// 实际叫 planner / architect-reviewer / worker / verifier。预检拦住了，但只说
+	// 「可用：architect-reviewer, pi-dev-team-lead, ...」—— 模型得自己从 7 个里挑，
+	// 于是重试 2-5 轮（实测 11-14 那天连试 5 次）。
+	const roster = [
+		{ name: "architect-reviewer", team: "pi-dev-team", description: "", source: "user" as const, filePath: "" },
+		{ name: "reviewer", team: "pi-dev-team", description: "", source: "user" as const, filePath: "" },
+		{ name: "verifier", team: "pi-dev-team", description: "", source: "user" as const, filePath: "" },
+		{ name: "worker", team: "pi-dev-team", description: "", source: "user" as const, filePath: "" },
+		{ name: "planner", team: "pi-dev-team", description: "", source: "user" as const, filePath: "" },
+	];
+
+	test("有高置信候选时给出可直接抄的改法", () => {
+		const r = unknownAgentReasons(roster, [{ label: "tasks[0]", agent: "architect", team: "pi-dev-team" }]);
+		expect(r).toHaveLength(1);
+		// 必须点名「改成什么」，不是只丢一个候选列表
+		expect(r[0]!.reason).toContain("改成");
+		expect(r[0]!.reason).toContain("architect-reviewer");
+	});
+
+	test("没有相近候选时不许瞎猜（宁可不建议）", () => {
+		const r = unknownAgentReasons(roster, [{ label: "tasks[0]", agent: "zzzzqqqq", team: "pi-dev-team" }]);
+		expect(r[0]!.reason).not.toContain("改成");
+	});
+
+	test("团队名写成语义对得上时也要给出改法（tester → verifier 不算相似，不许硬凑）", () => {
+		const r = unknownAgentReasons(roster, [{ label: "tasks[0]", agent: "tester", team: "pi-dev-team" }]);
+		// tester 与任何现名都不前缀/包含匹配 → 不给「改成」
+		expect(r[0]!.reason).not.toContain("改成");
+	});
+});
+
+describe("bestGuess 唯一性（M238）", () => {
+	// 多个候选都前缀/包含命中时必须**一个都不建议** —— 乱给一个等于把模型引到错角色。
+	const roster = [
+		{ name: "reviewer", team: "t", description: "", source: "user" as const, filePath: "" },
+		{ name: "review", team: "t", description: "", source: "user" as const, filePath: "" },
+	];
+
+	test("两个候选都命中 → 不建议", () => {
+		const r = unknownAgentReasons(roster, [{ label: "tasks[0]", agent: "revie", team: "t" }]);
+		expect(r[0]!.reason).not.toContain("改成");
+	});
+});
