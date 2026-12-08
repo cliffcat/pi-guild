@@ -60,22 +60,28 @@ describe("overflowLimit —— 按调用点读 env", () => {
 		restore();
 	});
 
-	test("未设 → 默认 4（原 2 是防 pi 早期 bug，1.5.0 已修）", () => {
+	test("未设 → 默认 0（控制进程数，显式 opt-in 才开）", () => {
 		delete process.env.PI_SUBAGENT_OVERFLOW;
 		expect(overflowLimit()).toBe(DEFAULT_OVERFLOW_LIMIT);
-		expect(DEFAULT_OVERFLOW_LIMIT).toBe(4);
+		expect(DEFAULT_OVERFLOW_LIMIT).toBe(0);
 		restore();
 	});
 
-	test("空串 → 默认值（`Number(\"\")` 是 0，会把溢出静默关掉）", () => {
-		process.env.PI_SUBAGENT_OVERFLOW = "";
-		expect(overflowLimit()).toBe(DEFAULT_OVERFLOW_LIMIT);
+	// 默认值改成 0 之后，「空串走默认」与 `Number("")=0` 结果相同 → 原断言成了同义反复
+	// （评审实测：删掉 trim 判据照样 18 pass）。trim 判据的判别力改由下面两条承担。
+	test("带空格的合法值被 trim 后认出来", () => {
+		process.env.PI_SUBAGENT_OVERFLOW = " 4 ";
+		expect(overflowLimit()).toBe(4);
+		restore();
+	});
+
+	test("只有空白 → 落回默认", () => {
 		process.env.PI_SUBAGENT_OVERFLOW = "   ";
 		expect(overflowLimit()).toBe(DEFAULT_OVERFLOW_LIMIT);
 		restore();
 	});
 
-	test("非法值 → 落回默认，不是 0", () => {
+	test("非法值 → 落回默认（现在是 0 = 安全侧）", () => {
 		process.env.PI_SUBAGENT_OVERFLOW = "abc";
 		expect(overflowLimit()).toBe(DEFAULT_OVERFLOW_LIMIT);
 		restore();

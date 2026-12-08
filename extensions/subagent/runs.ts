@@ -156,6 +156,13 @@ export interface RunRecord {
 	 * 只有 `proc.kill` 那条路。事后没有这个字段，只能靠回忆当时的 spawn 参数。
 	 */
 	detached?: boolean;
+	/**
+	 * 子进程 pid / 进程组号。spawn 那一刻落盘（Ctrl-C 打断也不丢），
+	 * 让 `/kill-subagents` 能按 sessionId 精准定位 —— 不依赖内存表，
+	 * 进程重启 / `/new` 之后仍可杀。detached 时 pgid === pid。
+	 */
+	pid?: number;
+	pgid?: number;
 	/** 最近一次失败的信息，恢复后不抹掉 */
 	lastFailure?: { stopReason: string; at: number; turns: number; lastTool?: string };
 	/** 派活时用的模型（`--model` 的值）。「同一条任务换个模型就失败」只能靠它查。 */
@@ -1082,7 +1089,9 @@ export function recentDuplicateHint(
 				tasksLookSame(r.task, i.task),
 		)
 		.sort((a, b) => b.updatedAt - a.updatedAt);
-	if (hits.length < (i.minHits ?? 2)) return null;
+	// 刀 0c：默认 1 —— 第二次派同类任务就提示。用户对「重复派出导致 3 个变 4 个进程」
+	// 的现场正是 hits=1；原来的 2 让它永远沉默。盲审 / 盲比例外走文案，不走沉默。
+	if (hits.length < (i.minHits ?? 1)) return null;
 	// summary 也是外部可写的 JSON：非字符串会让 `.replace` 抛 TypeError，冒到派活入口，
 	// 一条坏记录就能让整个进程派不了活（与 `tasksLookSame` 的守卫同一个理由）。
 	const rawHead = hits[0]!.summary;
@@ -1093,7 +1102,11 @@ export function recentDuplicateHint(
 			(head ? `，最近一次结论开头是「${head}…」` : "") +
 			"。",
 		// 不赌「重复 = 浪费」：盲比 / 盲审这类任务多跑一次正是为了要独立样本。
-		// 提示只负责把事实摆出来，给建议的那句话必须留出这个例外。
-		"若是有意重跑取独立样本（盲审 / 盲比），忽略这条；否则在 task 里写明与上次的差异。",
+		// 提示只负责把事实摆出来，给建议的那句话必须留出这两个例外。
+		// **「改完再复核」必须列出来**：它是正当用法，而默认值改成 1 后第二次派活
+		// 必然命中（DUP_PREFIX_CHARS=120 前缀相同就判 same，日常派活开头几乎逐字相同）。
+		// 不给这个出口，模型会被引向「每次都改写 task 开头」。
+		"以下情况直接忽略这条：有意重跑取独立样本（盲审 / 盲比）、改完再复核、续跑被中断的任务。",
+		"其余情况请在 task 里写明与上次的差异。",
 	].join("\n");
 }

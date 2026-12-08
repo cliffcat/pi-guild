@@ -1062,11 +1062,52 @@ const MUTANTS: Mutant[] = [
 		to: "\t\t// 此时上一会话的子进程已随 shutdown 全灭，归零是事实而非掩盖。",
 	},
 	{
+		// 默认值改 0（刀 1）后，「空串走默认」与 `Number("")=0` 结果相同，原锚点失去判别力
+		// （实测存活）。改成打「空白串」那一格：`"   "` 走 Number 会得 NaN → 落回默认，
+		// 与「显式 0」不同；删掉 trim 判据后 `"   "` 仍落回默认，但 `" 4 "` 这种
+		// 带空格的合法值会从 4 变成 4（不变）—— 所以改打 `Number.isFinite` 的边界：
+		// 非法值必须落回默认而不是 0 以外的任意数。
 		id: "M131",
 		file: "overflow.ts",
-		why: "空串 env 走 Number(\"\")=0 → 用户只是 export 了个空变量，溢出被静默整个关掉",
-		from: "\tif (raw === undefined || raw.trim() === \"\") return DEFAULT_OVERFLOW_LIMIT;",
-		to: "",
+		why: "非法 env 值不做 isFinite 守卫 → `PI_SUBAGENT_OVERFLOW=abc` 得 NaN，槽位计算全变 NaN",
+		from: "\treturn Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_OVERFLOW_LIMIT;",
+		to: "\treturn Math.floor(n);",
+	},
+	// ── 刀 0/1/2 新增文件（评审指出：205 条变异里 0 条覆盖它们）──
+	{
+		id: "M230",
+		file: "killtarget.ts",
+		why: "killTargets 不判 status → 已 done 的记录只要 pid 撞上活进程就被杀（误杀无关进程）",
+		from: '\t\t(r) => r.status === "running" && typeof r.pid === "number" && alivePids.has(r.pid),',
+		to: '\t\t(r) => typeof r.pid === "number" && alivePids.has(r.pid),',
+	},
+	{
+		id: "M231",
+		file: "killtarget.ts",
+		why: "pidLooksOurs 不校验 pgid → pid 被系统复用后照样发 SIGTERM，打的是无关进程的整组",
+		from: "\treturn i.actualPgid === i.pgid;",
+		to: "\treturn true;",
+	},
+	{
+		id: "M232",
+		file: "dispatchmode.ts",
+		why: "effectiveBackground 忽略 hasUI → pi -p / 桥被默认后台化，那里没有回推通道，结果直接丢",
+		from: "\tif (!hasUI) return false;",
+		to: "\tif (false) return false;",
+	},
+	{
+		id: "M233",
+		file: "dispatchmode.ts",
+		why: "effectiveBackground 忽略显式 background:false → 用户明确要求同步也被后台化",
+		from: "\tif (params.background !== undefined) return params.background;",
+		to: "\tif (false) return false;",
+	},
+	{
+		id: "M234",
+		file: "batchdup.ts",
+		why: "同批重复角色按槽位计数却漏掉第二个 → 用户报的「3 个任务起 4 个进程」永不报警",
+		from: "\t\tarr.push(i + 1);",
+		to: "\t\tif (arr.length === 0) arr.push(i + 1);",
 	},
 	{
 		id: "M137",

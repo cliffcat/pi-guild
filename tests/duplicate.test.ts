@@ -77,8 +77,16 @@ describe("tasksLookSame — 同一条文的判定", () => {
 describe("recentDuplicateHint — 何时提示", () => {
 	const base = { cwd: CWD, agent: "reviewer", task: TASK, now: NOW };
 
-	test("只派过一次不提（第一次重复是正常复核）", () => {
-		expect(recentDuplicateHint([rec({ sessionId: "a", task: TASK })], base)).toBeNull();
+	// 刀 0c（用户拍板）：minHits 2→1 —— 第二次就提示。
+	// 原来这条写「只派过一次不提（第一次重复是正常复核）」，但用户现场
+	// 「本来派 3 个，某个角色派了两遍起 4 个进程」恰恰是第二次重复 —— 永远不提示。
+	// 盲审 / 盲比的例外由文案承担，不是靠「不提示」。
+	test("只派过一次也提示（第二次重复就是用户报的形态）", () => {
+		const hint = recentDuplicateHint([rec({ sessionId: "a", task: TASK, summary: "第一轮结论" })], base);
+		expect(hint).not.toBeNull();
+		expect(hint).toContain("已派过 1 次");
+		// 例外出口仍在文案里，不靠沉默
+		expect(hint).toContain("独立样本");
 	});
 
 	test("两次同类 → 提示，且带最近一次结论开头", () => {

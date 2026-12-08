@@ -19,7 +19,9 @@
  */
 
 /** 溢出槽上限。2026-11-04 拍板 4（原 2 是防 pi 早期版本的高占用卡死，1.5.0 已修）。 */
-export const DEFAULT_OVERFLOW_LIMIT = 4;
+// 刀 1（用户拍板）：本机性能有限，默认关溢出。单层硬上限 = MAX_CHILDREN 4。
+// 要更多人显式 PI_SUBAGENT_OVERFLOW=4 opt-in —— 用主动选择换默认安全。
+export const DEFAULT_OVERFLOW_LIMIT = 0;
 
 /**
  * 按调用点读，不在模块级捕获 —— 模块级捕获后改 env 要重启进程。
@@ -27,8 +29,10 @@ export const DEFAULT_OVERFLOW_LIMIT = 4;
  */
 export function overflowLimit(): number {
 	const raw = process.env.PI_SUBAGENT_OVERFLOW;
-	// 空串 / 纯空白 → 用默认值。`Number("")` 是 0，会静默把溢出整个关掉，
-	// 而用户只是 `export PI_SUBAGENT_OVERFLOW=`（导出个空变量）而已。
+	// 空串 / 纯空白 → 用默认值。
+	// shortcut: 默认值改成 0 之后，这条分支与 `Number("")=0` 结果相同，**无法从外部观测**，
+	// 所以没有任何变异/断言能打死它（实测：删掉照样全绿）。保留它是因为默认值以后若改回非 0，
+	// 这条就是唯一的分界线 —— 到那时补一条「空串必须落回新默认」的测试。
 	if (raw === undefined || raw.trim() === "") return DEFAULT_OVERFLOW_LIMIT;
 	if (raw === "0") return 0;
 	const n = Number(raw);
