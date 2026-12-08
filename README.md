@@ -53,7 +53,7 @@ Pin a version and it never moves: `npm:pi-guild@0.1.2` is frozen, pi will not re
 
 The next launch after an upgrade reads the package's `CHANGELOG.md` and shows what changed.
 
-**`0.1.x` allows breaking changes.** Tool parameters may change between minors. Read the changelog before upgrading if a workflow depends on this package.
+**`0.x` allows breaking changes.** Tool parameters may change between minors. Read the changelog before upgrading if a workflow depends on this package.
 
 Requires **pi ≥ 1.4.0**. **Platform: macOS and Linux** — verified on macOS only. Windows is untested: dispatch normally reuses the absolute `process.execPath`, but the fallback path spawns `pi` from `PATH` with `shell: false`, which fails on Windows (`pi.cmd`), and the `chmod`-based permissions on run files do not apply there. Desktop notifications are macOS-only (`osascript` + `afplay` — the sound is played separately because macOS 26 silently drops `sound name`); elsewhere `notify` defaults to `off`, and passing it explicitly runs the job and reports the degraded notification instead of failing.
 

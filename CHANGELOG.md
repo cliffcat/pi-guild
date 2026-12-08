@@ -20,7 +20,7 @@
 
 ### Fixed
 
-- **README 的升级说明**：`pi update` 升的是 pi 不是包；装了带版本号的 spec 会被钉死，永远不更新；`0.1.x` 期间允许 breaking 变化。
+- **README 的升级说明**：`pi update` 升的是 pi 不是包；装了带版本号的 spec 会被钉死，永远不更新；`0.x` 期间允许 breaking 变化。
 - **footer 卡住不刷新（P4，三层叠在一起）**：①轮询到点就停 → `keepWatchingRuns` 还有 run 在跑就续命；②`watchStatusForAWhile` **只在终态调用**，run 期间从没启动过轮询 → 改为 spawn 后就开；③`tool_execution_start`/`end` 不 force 写盘 —— 而工具执行期间子进程一个事件都不发（`sleep 12` = 12 秒零输出），`syncRun` 的 2 秒节流让 `lastTool` 永远写不进 `liveRuns` → 起止各 `touch(true)`。症状：footer 全程只显示「思考中」，`bash 12s` 那段永远出不来。
 - **footer 说卡、告警不响**：状态栏原来优先读台账（`syncRun` 节流写，`lastTool` 落后），而告警读内存 —— 内存里工具在跑（不判卡，正确），台账里已清空（算出卡，误报）。`mergeRunView` 合成一条：status 取盘上（别的进程续跑会改），`lastTool`/`lastEventTs` 取内存。假警报比不显示更坏 —— 会让人以为告警机制坏了。
 - **发布门的判据此前会静默退化**：`check-public.ts` 的私货判据条数由 `git ls-files agents/` 决定 —— 正则要求尾斜杠会漏掉软链团队、字符类 `[^/]` 跨行捕获、命令失败被吞成空集，三者都让判据条数变小而输出仍是 ✓。同时补上 5 类此前漏网的泄露形态（型号编码、10 位序列号、无尾斜杠的用户目录、短的台账 id、`10.x` 网段）。
