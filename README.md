@@ -229,7 +229,7 @@ scope.ts     (306)   write-scope gate: in-batch + cross-batch, path anchoring  �
 agents.ts    (1547)  who may be dispatched + argv + precheck + child interpreter  → result
 errlog.ts    (510)   mechanism error log + disk redaction + folding  ← zero repo deps
 runs.ts      (1099)  ledger / full output / transcript index / stale rewrite / scope table  → result, errlog
-stuck.ts     (219)   stuck criteria / watcher / notice text  → runs
+stuck.ts     (261)   stuck criteria / watcher / entry lines / notice text  → runs
 feed.ts      (312)   activity feed: envelope / normalize / merge / append+read  → errlog, runs
 board.ts     (469)   parallel conclusions on disk: one file per member  → errlog, runs
 steer.ts     (522)   parent → child instructions: one dir per session, wx create, rename consume  → runs

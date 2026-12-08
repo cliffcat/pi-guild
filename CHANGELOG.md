@@ -2,9 +2,9 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.2.0] — 2026-12-08
 
-### Changed（默认行为变化，升 0.2.0 时带上）
+### Changed（默认行为变化）
 
 - **multi-task parallel 默认后台**：交互会话里派 2 个以上任务立即返回 session ID，结果完成时自动推回；single 与非交互（`pi -p` / 桥）保持同步。工具描述与回执文案同步更新，不再邀请轮询。
 - **默认关闭溢出槽**：`PI_SUBAGENT_OVERFLOW` 默认 `0`，单层并发上限 4（原来 8）。需要更多人显式设 `4` opt-in。
@@ -12,12 +12,17 @@
 
 ### Added
 
+- **每个脚本都认 `--help`**：此前全仓 10 个脚本只有 `verify-gates` 认，其余把 `--help` 当普通参数**直接干活** —— `teams-doc --help` 会重写文档、`build-dist --help` 会建目录、`mutation-check --help` 会开跑几分钟的全量变异。`check-docs` 加了判据防回退。
 - **重复派出提示**：同批里同一角色出现多次会在回执最前面报警（带槽位号）；历史同类任务的重复提示从「≥2 次」改为「第 2 次就提示」。
-- **卡死告警改 followUp**：不再用 steer（parallel 整批阻塞期内 drain 不到，且不写 `_steeringMessages`，连抢占都不触发）。代价是主 agent 连续干活时告警会排到本轮结束 —— 这是被接受的取舍，不是被推翻。人侧可见性仍由 `sendMessage(display: true)` 保证。
+- **卡死告警走两条通道**：`appendEntry` 写进对话流（持久、可见、**不进模型上下文**，靠新注册的 `registerEntryRenderer` 渲染）+ `sendMessage(deliverAs: followUp)` 送模型上下文。不再用 steer（parallel 整批阻塞期内 drain 不到，且不写 `_steeringMessages`，连抢占都不触发）。代价是主 agent 连续干活时模型侧那条会排到本轮结束 —— 这是被接受的取舍，不是被推翻。
+- **角色名防错层**：派错角色名（60–70% 的失败率来自 `oracle` / `architect` / `tester` 这类）现在有三道保护 —— 预检给「把 agent 改成 X」的可抄改法（唯一高置信候选时才给，不硬凑）、`subagent_list` 摘要直接列出每个团队的全部角色名、工具描述点名常见错名。single 与 batch 两条路径共用同一判据。
+- **排队 ≠ 在跑**：并发池还没领到的成员画 `·` + 「排队」标记，标题分开报 `N running, M 排队`，正文说「排队中」而不是 `(running...)`。此前一律画 `⏳`，4 个任务看起来全在跑 —— 这是「只派了 1 个 / 漏派了」误判的来源。
 
 ### Fixed
 
 - **README 的升级说明**：`pi update` 升的是 pi 不是包；装了带版本号的 spec 会被钉死，永远不更新；`0.1.x` 期间允许 breaking 变化。
+- **footer 卡住不刷新（P4，三层叠在一起）**：①轮询到点就停 → `keepWatchingRuns` 还有 run 在跑就续命；②`watchStatusForAWhile` **只在终态调用**，run 期间从没启动过轮询 → 改为 spawn 后就开；③`tool_execution_start`/`end` 不 force 写盘 —— 而工具执行期间子进程一个事件都不发（`sleep 12` = 12 秒零输出），`syncRun` 的 2 秒节流让 `lastTool` 永远写不进 `liveRuns` → 起止各 `touch(true)`。症状：footer 全程只显示「思考中」，`bash 12s` 那段永远出不来。
+- **footer 说卡、告警不响**：状态栏原来优先读台账（`syncRun` 节流写，`lastTool` 落后），而告警读内存 —— 内存里工具在跑（不判卡，正确），台账里已清空（算出卡，误报）。`mergeRunView` 合成一条：status 取盘上（别的进程续跑会改），`lastTool`/`lastEventTs` 取内存。假警报比不显示更坏 —— 会让人以为告警机制坏了。
 - **发布门的判据此前会静默退化**：`check-public.ts` 的私货判据条数由 `git ls-files agents/` 决定 —— 正则要求尾斜杠会漏掉软链团队、字符类 `[^/]` 跨行捕获、命令失败被吞成空集，三者都让判据条数变小而输出仍是 ✓。同时补上 5 类此前漏网的泄露形态（型号编码、10 位序列号、无尾斜杠的用户目录、短的台账 id、`10.x` 网段）。
 
 ## [0.1.2] — 2026-11-27
