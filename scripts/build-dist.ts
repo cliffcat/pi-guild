@@ -1,4 +1,10 @@
 #!/usr/bin/env bun
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`build-dist.ts —— 构建 dist/ 发布产物（按 package.json 的 files 白名单）\n用法：无参数。**会建目录并写文件** —— 加 --help 才会只看用法不写。`);
+	process.exit(0);
+}
+
 /**
  * 生成发布产物 `dist/`。发布走 `npm publish ./dist`，本机源码一个字节不动。
  *

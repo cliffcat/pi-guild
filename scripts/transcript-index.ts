@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`transcript-index.ts —— 查某个子 agent 会话的转录索引\n用法：bun run transcript <sessionId> | bun run transcript --recent 20`);
+	process.exit(0);
+}
+
 /**
  * 转写索引查询（`subagent-runs/_index.jsonl` 的读方）。
  *

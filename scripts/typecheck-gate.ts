@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`typecheck-gate.ts —— 发布门：只判 extensions/subagent 下 0 类型错\n用法：无参数。其余目录的报错不计（判据不看）。`);
+	process.exit(0);
+}
+
 /**
  * typecheck 门禁：只判 `extensions/subagent/` 下有没有类型错误。
  *

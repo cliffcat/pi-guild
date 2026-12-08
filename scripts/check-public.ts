@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`check-public.ts —— 公开仓 / 发布包的双门扫描（私货泄露判据）\n用法：无参数。扫 git ls-files 与 dist/ 两处。`);
+	process.exit(0);
+}
+
 /**
  * 公开前的泄露扫描。两个门一起过。
  *

@@ -1,4 +1,10 @@
 #!/usr/bin/env bun
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`check-agents.ts —— 检查 agents/ 与 index.json 的一致性（发布前门）\n用法：无参数。报错说明源 md 没清洗（model: / mcp__ / roleTools）。`);
+	process.exit(0);
+}
+
 /**
  * 发布前断言。挂 `prepublishOnly`。
  *

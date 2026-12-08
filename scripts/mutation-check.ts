@@ -1,4 +1,10 @@
 #!/usr/bin/env bun
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`mutation-check.ts —— 变异测试：逐个破坏实现，看测试是否变红（存活的变异 = 空断言）\n用法：无参数跑全量（几分钟）。--only <编号> 只跑一条；--gate 供发布会用（暂时性错误降级）。`);
+	process.exit(0);
+}
+
 /**
  * 变异测试：证明「测试真的抓得住」。
  *

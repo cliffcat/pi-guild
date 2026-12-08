@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`usage.ts —— 角色使用率：真活 vs 探针，看哪些角色从没被派过\n用法：无参数。--tiers 按生效 tier 分组。`);
+	process.exit(0);
+}
+
 /**
  * 角色使用率统计。
  *

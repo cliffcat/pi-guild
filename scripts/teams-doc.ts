@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`teams-doc.ts —— 从 agents/ 重新生成 docs/团队清单.md\n用法：无参数。**会写文件** —— 加 --help 才会只看用法不写。`);
+	process.exit(0);
+}
+
 /**
  * 从 `agents/index.json` + `agents/index.local.json` + `agents/<team>/` 渲染团队清单。
  *

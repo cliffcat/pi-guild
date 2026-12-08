@@ -1,3 +1,9 @@
+// --help：给 agent 与人都能看见的用法（不看源码就知道怎么跑）。
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+	console.log(`check-docs.ts —— 检查文档与代码是否一致\n用法：无参数。比 README Module map 行数、docs/索引.md 覆盖、函数名、环境变量。`);
+	process.exit(0);
+}
+
 /**
  * 文档与代码的一致性断言。
  *
@@ -164,6 +170,17 @@ if (!claimedDefects) {
 	errors.push("README 里没有「N known defects」这句证据（门面承诺，不能悄悄删）");
 } else if (Number(claimedDefects[1]) !== mutantIds.size) {
 	errors.push(`README 写 ${claimedDefects[1]} 条变异，mutation-check.ts 里有 ${mutantIds.size} 条`);
+}
+
+// ── 4. 每个脚本都要认 --help（用户 2026-12-08：全仓只有 verify-gates 认）──
+// 不认的后果是实的：`teams-doc --help` 会重写文档、`build-dist --help` 会建目录、
+// `mutation-check --help` 会开跑几分钟的全量变异 —— 「想看看怎么用」变成一次副作用。
+// `-lib.ts` 是被 import 的库、没有 main，不在此列。
+for (const f of readdirSync(SCRIPTS_DIR).filter((x) => x.endsWith(".ts") && !x.endsWith("-lib.ts"))) {
+	const src = readFileSync(join(SCRIPTS_DIR, f), "utf8");
+	if (!/--help/.test(src)) {
+		errors.push(`scripts/${f} 不认 --help —— 加 --help 会直接干活（可能改盘）`);
+	}
 }
 
 // ── 输出 ──
