@@ -63,6 +63,7 @@ import {
 	formatElapsed,
 	liveRuns,
 	mergeRunView,
+	neverStartedSessionIds,
 	loadRun,
 	MAX_TIMEOUT_MS,
 	PROMPT_TEMP_PREFIX,
@@ -219,6 +220,12 @@ const childSlots = new ChildSlots(MAX_CHILDREN);
 let overflowUsed = 0;
 
 const FINISHED_STATUS_WINDOW_MS = 60_000;
+
+/**
+ * 派齐哨兵的等待时长：派出去这么多秒后还在 `backgroundBatches` 里、且台账查无此人
+ * 的成员，判定为「从未启动」并报出来。需求原文要求「一分钟内」。
+ */
+const PARITY_SENTINEL_MS = 60_000;
 /** collect 单条输出的上限，避免一次捞回几 MB 把上下文炸掉。 */
 const COLLECT_OUTPUT_CAP = 20 * 1024;
 /** 后台任务完成时合并唤醒的窗口（parallel 常同一秒完成，别连推两条）。 */
@@ -3697,6 +3704,48 @@ async function startBackgroundInvocation({
 	// 不绑 execute 的 signal：tool 一 return，pi 就 abort 它，后台任务会被误杀。
 	// onUpdate 也不传：它绑在已经结束的那个 toolCallId 上，再调只会抛错或污染 UI。
 	// 后台进度看状态栏（setStatus）与 subagent_status。
+	// ── 派齐哨兵（req-0827 的另一半）──
+	//
+	// 成员失败会走 `onTaskDone` → `queueWake` 推回，但那要求它**真的起来过**。
+	// 压根没起来的（闸拒后没走 `failEarly` / spawn 前就崩 / 将来新增的早退路径）
+	// 只会静静留在 `backgroundBatches` 的 Set 里 —— 而 Set 里有几个人**没有任何出口**，
+	// 主 agent 拿到「已派出 4 个」照样往下走。这就是用户报的「4 派 1 不报警」。
+	//
+	// 60 秒 = 需求原文的「一分钟内」。走同一条 `onTaskDone` 通道而不是另起一条：
+	// 它会顺带把该 sessionId 从 Set 里删掉，闭环不用两处写。
+	const parityTimer = setTimeout(() => {
+		// 关机 / 换会话之后这条 timer 还会跑一次（它 unref 了，进程能退）。
+		// 那时 `pi` runtime 已作废，推回只会抛错或投给不存在的会话 —— 直接不发。
+		if (shuttingDown) return;
+		try {
+			const left = backgroundBatches.get(batchId);
+			if (!left || left.size === 0) return;
+			for (const id of neverStartedSessionIds([...left], readRuns())) {
+				const i = sessionIds.indexOf(id);
+				const item = items[i];
+				// 走到这里说明这条 run 从头到尾没在台账出现 —— `.out.json` 也不会有。
+				onTaskDone?.(
+					failureResult({
+						agent: item?.agent ?? "?",
+						agentSource: "unknown",
+						task: item?.task ?? "",
+						cwd: normalizeCwd(item?.cwd ?? ctx.cwd),
+						sessionId: id,
+						stopReason: "never-started",
+						reason:
+							`60 秒内从未启动：台账里没有这条 run，也没有 .out.json（槽 ${i + 1}/${items.length}）。` +
+							"这不是「跑失败了」，是根本没起来 —— 查 `_errors.log` 的闸拒绝记录，或直接重派这个槽位。",
+					}),
+					batchId,
+				);
+			}
+		} catch (err) {
+			// 哨兵抛错会变成未捕获异常；它检测的正是「没人在看」的场景，炸了没人知道。
+			logMechanismError("parity-sentinel", err instanceof Error ? err : new Error(String(err)), { detail: { batchId } });
+		}
+	}, PARITY_SENTINEL_MS);
+	parityTimer.unref?.();
+
 	const task = runSubagentInvocation({
 		params: inheritParams,
 		ctx,

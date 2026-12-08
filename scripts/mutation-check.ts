@@ -1228,6 +1228,27 @@ const MUTANTS: Mutant[] = [
 		to: '\t\t\t\tsyncRun();',
 	},
 	{
+		id: "M251",
+		file: "runs.ts",
+		why: "neverStartedSessionIds 把 running 也算「没起来」→ 跑得好好的成员被报成从未启动（比不报更坏）",
+		from: '\t\tif (!seen.has(id) && !out.includes(id)) out.push(id);',
+		to: '\t\tif (!out.includes(id)) out.push(id);',
+	},
+	{
+		id: "M252",
+		file: "runs.ts",
+		why: "neverStartedSessionIds 恒返回空 → 哨兵永不报警，「4 派 1」照样静默（断言是空的才最坏）",
+		from: '\tconst seen = new Set(ledger.map((r) => r.sessionId));',
+		to: '\tconst seen = new Set([...ledger.map((r) => r.sessionId), ...planned]);',
+	},
+	{
+		id: "M253",
+		file: "index.ts",
+		why: "哨兵不查 shuttingDown → 换会话后往作废 runtime 推消息（官方契约：session_shutdown 要幂等清理）",
+		from: '\t\tif (shuttingDown) return;\n\t\ttry {\n\t\t\tconst left = backgroundBatches.get(batchId);',
+		to: '\t\ttry {\n\t\t\tconst left = backgroundBatches.get(batchId);',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

@@ -279,6 +279,26 @@ const warnedRunFiles = new Set<string>();
 export const liveRuns = new Map<string, RunRecord>();
 
 /**
+ * 计划派出的 sessionId 里，哪些**从来没在台账出现过**。
+ *
+ * 为什么需要它：`backgroundBatches` 记着「这批该回来 N 个」，成员失败会走
+ * `onTaskDone` → `queueWake` 推回 —— 但那要求它**真的起来过**。若某成员压根没起来
+ * （闸拒后没走 `failEarly`、spawn 前就崩、将来新增的早退路径），它只会静静留在 Set 里，
+ * 而 Set 里有几个人没有任何出口。主 agent 拿到「已派出 4 个」照样往下走。
+ *
+ * 判据只认「台账里有没有这条」：done / failed / running 都算起来过 ——
+ * 把跑完的报成「没起来」比不报更坏。
+ */
+export function neverStartedSessionIds(planned: readonly string[], ledger: readonly { sessionId: string }[]): string[] {
+	const seen = new Set(ledger.map((r) => r.sessionId));
+	const out: string[] = [];
+	for (const id of planned) {
+		if (!seen.has(id) && !out.includes(id)) out.push(id);
+	}
+	return out;
+}
+
+/**
  * 状态栏看的「这条 run 现在什么样」—— 盘上与内存合成一条。
  *
  * **为什么不能直接优先读盘**：`syncRun` 是节流写的，盘上最多落后一个写盘间隔，
