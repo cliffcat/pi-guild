@@ -278,6 +278,24 @@ const warnedRunFiles = new Set<string>();
 
 export const liveRuns = new Map<string, RunRecord>();
 
+/**
+ * 状态栏看的「这条 run 现在什么样」—— 盘上与内存合成一条。
+ *
+ * **为什么不能直接优先读盘**：`syncRun` 是节流写的，盘上最多落后一个写盘间隔，
+ * 而 `lastTool` / `lastEventTs` 正是判卡的两个输入。实测（2026-12-08 19:0x）：
+ * 内存里 `lastTool="bash"`（工具还在跑 → 不判卡，告警不响是对的），
+ * 盘上 `lastTool` 已被清掉 → `stuckInfo` 算出卡，footer 显示「卡 59s」——
+ * **界面说卡、告警不响**。假警报比不显示更坏：它会让人以为告警机制坏了。
+ *
+ * **为什么 status 仍取盘**：别的进程可能续跑过这条 run（`subagent_continue`），
+ * 内存那份只有本进程知道的状态是旧的。所以只把「节流会落后的两个字段」换成内存值。
+ */
+export function mergeRunView(onDisk: RunRecord | undefined, live: RunRecord | undefined): RunRecord | undefined {
+	if (!live) return onDisk;
+	if (!onDisk) return live;
+	return { ...onDisk, lastTool: live.lastTool, lastEventTs: live.lastEventTs };
+}
+
 export const runListeners = new Set<RunListener>();
 
 /**

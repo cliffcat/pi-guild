@@ -62,6 +62,7 @@ import {
 	describeRunState,
 	formatElapsed,
 	liveRuns,
+	mergeRunView,
 	loadRun,
 	MAX_TIMEOUT_MS,
 	PROMPT_TEMP_PREFIX,
@@ -297,9 +298,11 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 		ui.setStatus("subagent", undefined);
 		return;
 	}
-	// 只认本批的 sessionId，状态取文件（可能被别的进程改过）
+	// 只认本批的 sessionId。status 取文件（别的进程续跑会改它），
+	// 但 `lastTool`/`lastEventTs` 必须取内存 —— 台账是节流写的，那两个字段落后
+	// 就会让判卡分叉：实测 footer 显示「卡 59s」而告警不响（见 `mergeRunView`）。
 	const onDisk = new Map(readRuns().map((r) => [r.sessionId, r]));
-	const all = [...liveRuns.keys()].map((id) => onDisk.get(id) ?? liveRuns.get(id)!).filter(Boolean);
+	const all = [...liveRuns.keys()].map((id) => mergeRunView(onDisk.get(id), liveRuns.get(id))).filter(Boolean);
 	if (all.length === 0) {
 		ui.setStatus("subagent", undefined);
 		return;

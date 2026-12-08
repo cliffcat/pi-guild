@@ -1200,6 +1200,20 @@ const MUTANTS: Mutant[] = [
 		to: '\t\t\t// \u5361\u6b7b\u76d1\u89c6',
 	},
 	{
+		id: "M247",
+		file: "runs.ts",
+		why: "mergeRunView 直接返回盘上那份 → lastTool 用节流落后的值，footer 误报「卡 Xs」而告警不响（实测过）",
+		from: '\treturn { ...onDisk, lastTool: live.lastTool, lastEventTs: live.lastEventTs };',
+		to: "\treturn onDisk;",
+	},
+	{
+		id: "M248",
+		file: "index.ts",
+		why: "footer 不用 mergeRunView（退回优先读盘）→ 判据与告警分叉回来",
+		from: '.map((id) => mergeRunView(onDisk.get(id), liveRuns.get(id)))',
+		to: '.map((id) => onDisk.get(id) ?? liveRuns.get(id))',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",
