@@ -270,9 +270,18 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 			const mdTheme = getMarkdownTheme();
 			// 后台派活的占位结果永远 exitCode=-1，不能被念成「running...」——
 			// 它不会变，只会等一条新消息把结果推回来。
-			const pendingLabel = details.background ? "(已派出，完成时会主动推回结果)" : "(running...)";
+			const backgroundLabel = details.background ? "(已派出，完成时会主动推回结果)" : "(running...)";
+			// P5 的第三处口径：**排队中的成员也不能被念成 running**。
+			// 标题那行改了、这里没改的那一版，实测界面上并排出现
+			// 「0 running, 2 排队」与两行「(running...)」—— 自相矛盾。
 			const renderRun = (r: SingleResult, headLines: number) =>
-				renderCollapsedRun(r, theme, headLines, 2, pendingLabel);
+				renderCollapsedRun(
+					r,
+					theme,
+					headLines,
+					2,
+					r.exitCode === -1 && r.queued ? "(排队中，等前面的让出并发槽)" : backgroundLabel,
+				);
 
 			if (details.mode === "single" && details.results.length === 1) {
 				const r = details.results[0];
@@ -301,7 +310,7 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 					container.addChild(new Text(theme.fg("muted", "─── Output ───"), 0, 0));
 					if (displayItems.length === 0 && !finalOutput) {
 						// 后台占位没有 messages，展开后不能谎报「无输出」。
-						container.addChild(new Text(theme.fg("muted", isPending ? pendingLabel : "(no output)"), 0, 0));
+						container.addChild(new Text(theme.fg("muted", isPending ? backgroundLabel : "(no output)"), 0, 0));
 					} else {
 						for (const item of displayItems) {
 							if (item.type === "toolCall")

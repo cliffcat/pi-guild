@@ -299,3 +299,25 @@ describe("footer 轮询续命（P4）", () => {
 		expect(keepWatchingRuns([])).toBe(false);
 	});
 });
+
+describe("P5 第三处口径：排队成员的正文也不许说 running", () => {
+	// 实测截图：标题改了「0 running, 2 排队」之后，两个排队成员下面仍各写一行
+	// 「(running...)」—— 同一屏里自相矛盾。标题、图标、正文三处必须同一套判据。
+	test("queued 成员的正文说「排队中」，不是 (running...)", () => {
+		const out = paint({
+			content: [],
+			// messages 必须空：有输出就走 finalOutput 分支，根本走不到 pendingLabel
+			details: details([run({ agent: "scout", exitCode: -1, queued: true, messages: [] })], { mode: "parallel" }),
+		});
+		expect(out).toContain("排队中");
+		expect(out).not.toContain("(running...)");
+	});
+
+	test("真在跑的成员仍说 (running...)（不能为了排队把在跑的也改了）", () => {
+		const out = paint({
+			content: [],
+			details: details([run({ agent: "scout", exitCode: -1, messages: [] })], { mode: "parallel" }),
+		});
+		expect(out).toContain("(running...)");
+	});
+});

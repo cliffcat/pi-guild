@@ -1186,6 +1186,13 @@ const MUTANTS: Mutant[] = [
 		to: "\t\t\t\t\"\";",
 	},
 	{
+		id: "M245",
+		file: "render.ts",
+		why: "排队成员的正文仍写 (running...) → 同一屏里「0 running, 2 排队」与两行 (running...) 自相矛盾（实测截图就是这个形态）",
+		from: '\t\t\t\t\tr.exitCode === -1 && r.queued ? "(\u6392\u961f\u4e2d\uff0c\u7b49\u524d\u9762\u7684\u8ba9\u51fa\u5e76\u53d1\u69fd)" : backgroundLabel,',
+		to: "\t\t\t\t\tbackgroundLabel,",
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",
