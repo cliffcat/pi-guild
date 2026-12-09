@@ -280,7 +280,10 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 					theme,
 					headLines,
 					2,
-					r.exitCode === -1 && r.queued ? "(排队中，等前面的让出并发槽)" : backgroundLabel,
+					// background 优先：它的占位不会更新，说「排队中」等于说「没起来」
+					r.exitCode === -1 && r.queued && !details.background
+						? "(排队中，等前面的让出并发槽)"
+						: backgroundLabel,
 				);
 
 			if (details.mode === "single" && details.results.length === 1) {
@@ -457,6 +460,9 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 				const placeholders = details.results.filter((r) => r.exitCode === -1).length;
 				// P5：排队 ≠ 在跑。并发默认 2，派 4 个时后 2 个还没 spawn —— 都画成 ⏳
 				// 会让人以为 4 个都在跑（或反过来以为漏派了）。
+				// 注意：background 批次的 `onUpdate` 是 undefined（绑在已结束的 toolCallId 上），
+				// 占位永不更新 —— 所以它不走 running/queued 这套计数，`isPending` 分支直接说
+				// 「已派出 N 个」。下面的图标/正文那几处仍要排除 background（它们对所有成员都跑）。
 				const queuedCount = details.results.filter((r) => r.exitCode === -1 && r.queued).length;
 				const successCount = details.results.filter((r) => r.exitCode !== -1 && !isFailedResult(r)).length;
 				const failCount = details.results.filter((r) => r.exitCode !== -1 && isFailedResult(r)).length;
@@ -542,7 +548,9 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 				for (const r of details.results) {
 					const rIcon =
 						// P5：排队中的（并发池还没轮到）用不同字形 —— 不能画成「在跑」。
-						r.exitCode === -1 && r.queued
+						// background 不走这条：它的 queued 是「还没起来」的旧快照，
+						// 画成排队比画成已派出更误导（见计数处注释）。
+						r.exitCode === -1 && r.queued && !details.background
 							? theme.fg("muted", "·")
 							: r.exitCode === -1
 								? theme.fg("warning", "⏳")
@@ -550,7 +558,7 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 									? theme.fg("error", "✗")
 									: theme.fg("success", "✓");
 					const displayItems = getDisplayItems(r.messages);
-					const queuedTag = r.exitCode === -1 && r.queued ? theme.fg("muted", " · 排队") : "";
+					const queuedTag = r.exitCode === -1 && r.queued && !details.background ? theme.fg("muted", " · 排队") : "";
 					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}${queuedTag}`;
 					// 折叠视图也要能看出挂在哪：一行原因，不是只有个 ✗
 					if (isFailedResult(r)) {

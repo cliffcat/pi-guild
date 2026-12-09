@@ -343,3 +343,36 @@ describe("P4 的另一半：run 期间就要有轮询（不然到点「不停」
 		expect((src.match(/watchStatusForAWhile\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
 	});
 });
+
+describe("background 占位不许画成「排队」（回归）", () => {
+	// 真机现场（2026-12-09 08:28）：派 5 个 background，界面 5 个全画
+	// 「排队（等前面的让出并发槽）」，而 footer 说「4 运行中」—— 实际在跑。
+	//
+	// 根因：background 的 placeholders 被标了 `queued: true`，但后台批次的 `onUpdate`
+	// 是 **undefined**（绑在已结束的 toolCallId 上，再调会抛错），所以那些占位
+	// **永远不会被更新** —— `queued` 从头挂到尾。
+	// `queued` 的语义是「并发池还没轮到」，background 的语义是「已派出、等推回」，
+	// 两者被混成一个，比原来的「已派出」更糟：它让人以为任务没起来。
+	test("background 占位即使带着 queued，也只能说「已派出」", () => {
+		const out = paint({
+			content: [],
+			details: details([run({ agent: "scout", exitCode: -1, queued: true, messages: [] })], {
+				mode: "parallel",
+				background: true,
+			}),
+		});
+		expect(out).toContain("已派出");
+		expect(out).not.toContain("排队");
+	});
+
+	test("标题也不许说 queued（后台批次没有「排队」这个可观测状态）", () => {
+		const out = paint({
+			content: [],
+			details: details([run({ exitCode: -1, queued: true, messages: [] })], {
+				mode: "parallel",
+				background: true,
+			}),
+		});
+		expect(out).not.toContain("排队");
+	});
+});

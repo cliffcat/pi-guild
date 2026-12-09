@@ -1119,7 +1119,7 @@ const MUTANTS: Mutant[] = [
 		id: "M235",
 		file: "render.ts",
 		why: "queued 也画成 ⏳ → 并发 2 派 4 个时 4 个都在转，分不出「排队」与「在跑」（用户报的「只派了 1 个」误判来源）",
-		from: '\t\t\t\t\t\tr.exitCode === -1 && r.queued\n\t\t\t\t\t\t\t? theme.fg("muted", "·")\n\t\t\t\t\t\t\t: r.exitCode === -1',
+		from: '\t\t\t\t\t\tr.exitCode === -1 && r.queued && !details.background\n\t\t\t\t\t\t\t? theme.fg("muted", "·")\n\t\t\t\t\t\t\t: r.exitCode === -1',
 		to: '\t\t\t\t\t\tr.exitCode === -1',
 	},
 	{
@@ -1189,7 +1189,7 @@ const MUTANTS: Mutant[] = [
 		id: "M245",
 		file: "render.ts",
 		why: "排队成员的正文仍写 (running...) → 同一屏里「0 running, 2 排队」与两行 (running...) 自相矛盾（实测截图就是这个形态）",
-		from: '\t\t\t\t\tr.exitCode === -1 && r.queued ? "(\u6392\u961f\u4e2d\uff0c\u7b49\u524d\u9762\u7684\u8ba9\u51fa\u5e76\u53d1\u69fd)" : backgroundLabel,',
+		from: '\t\t\t\t\tr.exitCode === -1 && r.queued && !details.background\n\t\t\t\t\t\t? "(\u6392\u961f\u4e2d\uff0c\u7b49\u524d\u9762\u7684\u8ba9\u51fa\u5e76\u53d1\u69fd)"\n\t\t\t\t\t\t: backgroundLabel,',
 		to: "\t\t\t\t\tbackgroundLabel,",
 	},
 	{
@@ -1247,6 +1247,13 @@ const MUTANTS: Mutant[] = [
 		why: "哨兵不查 shuttingDown → 换会话后往作废 runtime 推消息（官方契约：session_shutdown 要幂等清理）",
 		from: '\t\tif (shuttingDown) return;\n\t\ttry {\n\t\t\tconst left = backgroundBatches.get(batchId);',
 		to: '\t\ttry {\n\t\t\tconst left = backgroundBatches.get(batchId);',
+	},
+	{
+		id: "M254",
+		file: "index.ts",
+		why: "background 占位标 queued → 它们永不更新，界面把在跑的成员全画成「排队」（2026-12-09 真机：5 个全排队而 footer 说 4 运行中）",
+		from: '\t\texitCode: -1,\n\t\t// **\u4e0d\u6807 `queued`**',
+		to: '\t\texitCode: -1,\n\t\tqueued: true,\n\t\t// **\u4e0d\u6807 `queued`**',
 	},
 	{
 		id: "M137",

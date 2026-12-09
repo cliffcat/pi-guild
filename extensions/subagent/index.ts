@@ -3694,8 +3694,11 @@ async function startBackgroundInvocation({
 		cwd: normalizeCwd(t.cwd ?? ctx.cwd),
 		sessionId: sessionIds[i],
 		exitCode: -1,
-		// 后台批次：execute 已返回，成员还没起来 —— 同样不是「在跑」。
-		queued: true,
+		// **不标 `queued`**：后台批次的 `onUpdate` 是 undefined（绑在已结束的
+		// toolCallId 上，再调会抛错），这些占位**永远不会被更新** —— 标了就从头挂到尾，
+		// 界面会把 5 个在跑的成员全画成「排队（等前面的让出并发槽）」。
+		// 真机现场 2026-12-09 08:28：5 个全排队，footer 同时说「4 运行中」。
+		// `queued` 只属于前台（并发池还没轮到），后台的可观测状态只有「已派出」。
 		messages: [],
 		stderr: "",
 		usage: { ...EMPTY_USAGE },

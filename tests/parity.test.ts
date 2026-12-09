@@ -75,3 +75,16 @@ describe("哨兵的清理契约（M253）", () => {
 		expect(body).toContain('logMechanismError("parity-sentinel"');
 	});
 });
+
+describe("background 占位的源头（回归的根）", () => {
+	// 渲染层已经兜住了，但源头不该制造脏数据：`queued` 的语义是「并发池还没轮到」，
+	// 后台批次的占位**永远不会被更新**，标了就是一个永久谎话。
+	const src = readFileSync(join(import.meta.dir, "..", "extensions/subagent/index.ts"), "utf8");
+
+	test("startBackgroundInvocation 的 placeholders 不设 queued", () => {
+		const at = src.indexOf("const placeholders: SingleResult[] = items.map(");
+		expect(at).toBeGreaterThan(0);
+		const body = src.slice(at, src.indexOf("// 不绑 execute 的 signal", at));
+		expect(body).not.toContain("queued: true");
+	});
+});
