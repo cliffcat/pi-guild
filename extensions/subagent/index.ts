@@ -154,6 +154,30 @@ const STEER_REPORT_MAX_LINES = 10;
  * 并发 4 曾把 load 推到 7+ 导致终端卡死。调用方可按需调，上限 4。
  */
 const DEFAULT_CONCURRENCY = 2;
+
+/**
+ * 实际并发数 = 请求值夹在 `[1, min(MAX_CONCURRENCY_LIMIT, MAX_CHILDREN)]`。
+ *
+ * 抽成函数是因为**两个地方要用**：`runSubagentInvocation` 拿它调度，
+ * `startBackgroundInvocation` 的回执要拿它说「几个在跑、几个等槽」。
+ * 各写一份必然漂 —— 回执上的数与实际调度不一致，主 agent 就被骗了。
+ */
+function effectiveConcurrency(requested: number | undefined): number {
+	return Math.max(1, Math.min(Math.floor(requested ?? DEFAULT_CONCURRENCY), MAX_CONCURRENCY_LIMIT, MAX_CHILDREN));
+}
+
+/**
+ * 回执里那句「有几个在等槽」。
+ *
+ * 单独成纯函数是为了能断言 —— 它要解决的是一个具体的误判：主 agent 派 5 个，
+ * 只看到「已派出 5 个」，把那 90 秒里还没起来的第 5 个当成失败。
+ *
+ * 任务数不超过并发时返回空串（没有等信息，不该占篇幅）。
+ */
+export function queuedSlotsNote(count: number, concurrency: number): string {
+	if (count <= concurrency) return "";
+	return `（并发上限 ${concurrency}，其余 ${count - concurrency} 个排队等槽 —— 它们会依次起来，不会失败）`;
+}
 const MAX_CONCURRENCY_LIMIT = 4;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 /** 子 agent 默认墙钟上限。超过即 SIGTERM → 5s → SIGKILL，会话保留可续跑。 */
@@ -2168,7 +2192,7 @@ const SubagentParams = Type.Object({
 	concurrency: Type.Optional(
 		Type.Number({
 			description:
-				"How many subagents run at once. Each is a full pi process (~300MB RSS). Default 2, max 4. Raise only when the machine is otherwise idle.",
+				`How many subagents start at once (separate from the batch size, which can be up to ${MAX_PARALLEL_TASKS}). Each is a full pi process (~300MB RSS). Default 2, max ${MAX_CHILDREN} — that is also the slot ceiling, so passing more than ${MAX_CHILDREN} cannot increase real parallelism. Raise only when the machine is otherwise idle.`,
 			minimum: 1,
 			maximum: MAX_CONCURRENCY_LIMIT,
 		}),
@@ -2542,10 +2566,7 @@ async function runSubagentInvocation({
 	const agents = discovery.agents;
 	const confirmProjectAgents = params.confirmProjectAgents ?? true;
 
-	const concurrency = Math.max(
-		1,
-		Math.min(Math.floor(params.concurrency ?? DEFAULT_CONCURRENCY), MAX_CONCURRENCY_LIMIT, MAX_CHILDREN),
-	);
+	const concurrency = effectiveConcurrency(params.concurrency);
 	const hasChain = (params.chain?.length ?? 0) > 0;
 	const hasTasks = (params.tasks?.length ?? 0) > 0;
 	// `task` 或 `taskFile` 任一即可 —— 只认 task 的话，纯 taskFile 派活会被
@@ -3856,7 +3877,10 @@ async function startBackgroundInvocation({
 				type: "text",
 				text: [
 					...(batchDup ? [batchDup, ""] : []),
-					`${dupNote}已后台派出 ${items.length} 个任务，不等它们跑完。`,
+					// 说清「派了几个」与「现在能跑几个」是两个数 —— 实测有主 agent 派 5 个，
+					// 第 5 个排队等了 90 秒，它以为是失败。这里当场给出并发上限与等槽数量，
+					// 它就不用靠猜。
+					`${dupNote}已后台派出 ${items.length} 个任务${queuedSlotsNote(items.length, effectiveConcurrency(params.concurrency))}，不等它们跑完。`,
 					"结果完成时会自动推回；先结束这一轮，不要在这里下最终结论。",
 					...items.map((t, i) => `- ${t.agent} → ${sessionIds[i]}`),
 					"",
@@ -4255,6 +4279,9 @@ export default function (pi: ExtensionAPI) {
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Parallel with more than one task runs in the background by default in interactive sessions — the dispatch result gives you session IDs immediately; results are pushed back automatically. Single tasks and non-interactive runs (pi -p, bridges) stay synchronous. The dispatch result text always states which mode you got — trust it, not the parameter defaults.",
+			// 主 agent 会按「一批几个」盲目派 —— 它不知道任务数上限与同时进程数是两个数。
+			// 实测（2026-12-09）：派 5 个，第 5 个排队等了 90 秒才起来，看着像失败。
+			`Capacity: up to ${MAX_PARALLEL_TASKS} tasks per batch, but only ${MAX_CHILDREN} subagent processes run at once — tasks beyond that are queued and start as slots free up (they do NOT fail; a 5-task batch with ${MAX_CHILDREN} slots starts 4 and waits for the first to finish). Pass concurrency to cap simultaneous starts (default 2, max ${MAX_CHILDREN}). Call subagent_status for a live capacity reading (slots used / load / free memory) before deciding to add more.`,
 			"Subagents have a wall-clock limit (20 min default) and a 5 min grace period. A run that is still making progress (tools executing or recent events) is auto-extended up to 3 more rounds, so long tasks usually finish on their own — pass timeoutMs to change the base limit. Always state a time budget plus 'wrap up and report what you confirmed' in the task text so a run that does hit the limit still produces a conclusion.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,

@@ -1256,6 +1256,20 @@ const MUTANTS: Mutant[] = [
 		to: '\t\texitCode: -1,\n\t\tqueued: true,\n\t\t// **\u4e0d\u6807 `queued`**',
 	},
 	{
+		id: "M256",
+		file: "index.ts",
+		why: "工具描述不写容量规则 → 主 agent 不知道「任务数 8 / 同时 4」是两个数，派 5 个后把排队的第 5 个当失败（2026-12-09 现场）",
+		from: "`Capacity: up to ${MAX_PARALLEL_TASKS} tasks per batch, but only ${MAX_CHILDREN} subagent processes run at once",
+		to: "`Capacity: up to 8 tasks per batch, but only ${MAX_CHILDREN} subagent processes run at once",
+	},
+	{
+		id: "M257",
+		file: "index.ts",
+		why: "queuedSlotsNote 恒返回空串 → 回执只说「已派出 5 个」，主 agent 不知道有 1 个在等，把那 90 秒误判成失败",
+		from: '\tif (count <= concurrency) return "";',
+		to: '\treturn "";',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",
