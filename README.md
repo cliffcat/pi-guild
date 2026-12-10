@@ -111,7 +111,7 @@ tools: read, grep, find, ls, bash
 You are a reviewer. ...
 ```
 
-`tools:` is an optional whitelist. A role that needs to **see images** adds `requires: vision`; the target model's `input` is checked at dispatch, and a text-only model yields a `model-no-vision` warning instead of a failed dispatch (only `vision` is understood; anything else is `requires-invalid`). `agents/index.json` is optional metadata (team titles, `channels`, `roleTools`, `category` for `subagent_list({ category })`) — directories are the source of truth. Your own metadata goes in `agents/index.local.json`, merged on top but **not** in `files`, so it never ships.
+`tools:` is an optional whitelist. A role that needs to **see images** adds `requires: vision`; the target model's `input` is checked at dispatch, and a text-only model yields a `model-no-vision` warning instead of a failed dispatch (only `vision` is understood; anything else is `requires-invalid`). `agents/index.json` is optional metadata (team titles, `channels`, `roleTools`, `category` for `subagent_list({ category })` — pass `"all"` or omit it to list every team; an unknown value answers with the valid ones instead of an empty list) — directories are the source of truth. Your own metadata goes in `agents/index.local.json`, merged on top but **not** in `files`, so it never ships.
 
 ## Scope
 

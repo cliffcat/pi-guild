@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **`subagent_list({ category })` 把 `"all"` 当不存在的类目**（2026-12-10 真机：saucevoice 会话想拿全部角色名，传了 `category:"all"` —— 同族 `subagent_status` 就有 `all:true`，参数迁移很自然 —— 拿回「没有匹配的团队。」，于是放弃工具退回 `ls agents/` 看目录）。三处一起修：① `"all"`/空串/大小写变体 = 不筛（`"all"` 列为保留词，团队真把 category 写成它也永不列为合法值）；② 工具描述写出**合法类目值**（取自启动时已有的 `bootIndex`，不再二次扫盘；之前描述里一个值都不给，模型只能编）；③ 类目猜错时回可用值清单而不是静默空串，且 `team` 与 `category` 同给时按 team 归因（原来会自相矛盾地说「没有 design，可用值含 design」）。按类目筛也走摘要行、带全部角色名（原先只给「N 人」的头，等于让模型再猜一轮）。`tests/sublist.test.ts` 5 条，三处分别变异均被杀。
 - **并行工具下的忙闲判据**（D3a，2026-12-10）：并行事件序 `start(A) start(B) end(A) end(B)` 导致 `end(A)` 清空 `lastTool` 而 B 还在跑，三个后果 —— 误判卡死 / 超时 `busy` 判错（少续命一轮）/ 写范围占位从 `ORPHAN_MAX_AGE_MS`（490 分钟）缩到 `IDLE_RELEASE_MS`（10 分钟）（B 还在写文件时放行，静默撞车）。新增 `inflightCount` + `toolBusyNow`；三个判据点（`stuck.ts` 的 `toolBusy`、`index.ts` 的 `busy`、`releaseBoundMs`）与状态降级、`mergeRunView` 全部改用它，老台账回落 `lastTool`。**`lastTool` 语义没动**（footer 仍显示「正在跑什么」，不碰 `render.ts` 的时间不变量）。
 - **冷启动卡死门控**（D4，2026-12-10）：`hasProgress` 只认 `turns`/`toolCalls`，首轮流式过但一轮没完成、也没调工具的 run 永不判卡死。新增 `sawStream`（只在 `message_update` 置位，**不用 `heardEvent`** —— 它 `message_start` 就置位，非流式网关会把长推理误报成卡死）。实测 29 条 `run.stuck` 全部有进展，这条路径此前从没触发过。
 - **子进程驻留量上限**（`docs/未修缺陷修复方案.md` 的 D1/D2/D6/D7，2026-12-10）：

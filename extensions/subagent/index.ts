@@ -4636,6 +4636,28 @@ renderCall: renderSubagentCall,
 renderResult: renderSubagentResult,
 	});
 
+/** 索引里出现过的 category 值（去重排序）。index.json 是真相，别在代码里写死清单。 */
+function uniqueCategories(index?: AgentIndex): string[] {
+	const cats = Object.values(index?.teams ?? {}).flatMap((t) =>
+		// "all" 是保留词（= 不筛），真有人把团队写成这个类目就永远筛不出来，别把它列成合法值
+		t.category && t.category !== "all" ? [t.category] : [],
+	);
+	return [...new Set(cats)].sort();
+}
+
+/**
+ * 工具描述是注册时的静态字符串，模型的合法取值就靠这一句 —— 所以把真值写进去。
+ * 不写会怎样：模型不知道有 engineering/ops/… 存在，就会自己编一个 `category:"all"`
+ * （2026-12-10 saucevoice 会话实测，回「没有匹配的团队」后它退回 `ls agents/` 找角色）。
+ * 只用启动时扫过的 `bootIndex`：注册时不知道会话 cwd，再扫一遍也是错的口径。
+ */
+function categoryHint(index?: AgentIndex): string {
+	const cats = uniqueCategories(index);
+	return cats.length
+		? `Valid category values: ${cats.join(" / ")}. Omit category or pass "all" to list every team.`
+		: `Omit category or pass "all" to list every team.`;
+}
+
 	// 团队/角色清单。默认只列团队摘要，指定 team 才展开成员——不然几十个团会刷屏。
 	pi.registerTool({
 		name: "subagent_list",
@@ -4645,11 +4667,14 @@ renderResult: renderSubagentResult,
 		description: [
 			"List available subagent teams and roles with what each one does.",
 			"Call it before dispatching when unsure which role fits.",
-			"Without team it returns team summaries only; pass team to see its members, category to filter.",
+			"Without team every team is listed with all its role names; pass team to expand one team's descriptions, category to filter by team category.",
+			categoryHint(bootIndex),
 		].join(" "),
 		parameters: Type.Object({
 			team: Type.Optional(Type.String({ description: "Only this team; expands its members" })),
-			category: Type.Optional(Type.String({ description: "Only teams in this category (from index.json)" })),
+			category: Type.Optional(
+				Type.String({ description: "Only teams in this category (from index.json); \"all\" or omitted = every team" }),
+			),
 		}),
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -4669,11 +4694,15 @@ renderResult: renderSubagentResult,
 				groups.set(a.team, list);
 			}
 
+			// `all` 当不筛。模型会真的这么传 —— 同族 subagent_status 就有 all:true，参数迁移很自然。
+			const rawCategory = params.category?.trim();
+			const category = !rawCategory || rawCategory.toLowerCase() === "all" ? undefined : rawCategory;
+
 			let teams = [...groups.keys()].sort();
 			if (params.team) teams = teams.filter((t) => t === params.team);
-			else if (params.category) teams = teams.filter((t) => index?.teams?.[t]?.category === params.category);
+			else if (category) teams = teams.filter((t) => index?.teams?.[t]?.category === category);
 
-			if (params.category && !index) {
+			if (category && !index) {
 				return {
 					content: [
 						{
@@ -4686,6 +4715,20 @@ renderResult: renderSubagentResult,
 			}
 			// 被本渠道隐藏的角色：列表里完全看不到时，读的人会以为它们不存在。
 			const hiddenNote = hiddenTeamsNote(discovery.hiddenByOrigin);
+			// 类目猜错就把真值给它，否则它只会再猜一次、或退回 ls 目录。
+			// 必须排除 params.team：传了 team 时 category 根本没参与过滤，按类目报错会自相矛盾。
+			if (teams.length === 0 && category && !params.team) {
+				const cats = uniqueCategories(index);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `没有 category="${category}" 的团队。可用值: ${cats.length ? cats.join(" / ") : "(index.json 里没写 category)"}；传 category:"all" 或不传可列全部团队。${hiddenNote}`,
+						},
+					],
+					details: undefined,
+				};
+			}
 			if (teams.length === 0 && loose.length === 0) {
 				return {
 					content: [
@@ -4702,8 +4745,10 @@ renderResult: renderSubagentResult,
 				// 摘要模式也列出角色名：不带 team 时原来只有「N 个团队」，模型不逐个
 				// 调 N 次就查不到角色 —— 那正是它凭先验编 oracle/architect 的原因。
 				out.push(
-					params.team || params.category
+					params.team
 						? `## ${t}${meta?.title ? ` 「${meta.title}」` : ""} · ${meta?.category ?? "未分类"} · ${roles.length} 人`
+						// 按类目筛时也走摘要（带全部角色名）：模型筛类目要的就是角色名，
+						// 只给个「N 人」的头它会再猜一轮或去读目录。
 						: teamSummaryLine({ team: t, roles: roles.map((r) => r.name), title: meta?.title, category: meta?.category }),
 				);
 				if (meta?.description) out.push(clamp(meta.description, 200));
@@ -4714,12 +4759,14 @@ renderResult: renderSubagentResult,
 				out.push("");
 			}
 
-			if (loose.length > 0 && !params.team && !params.category) {
+			if (loose.length > 0 && !params.team && !category) {
 				out.push("## 无团队（顶层角色）");
 				for (const r of loose) out.push(`  - ${r.name}: ${clamp(r.description)}`);
 			}
 
-			const hint = teams.length > 1 ? `\n\n（以上是全部 ${teams.length} 个团队与角色名。要每个角色的简介就传 team。）` : "";
+			const hint = teams.length > 1
+				? `\n\n（${category || params.team ? "以上是匹配的" : "以上是全部"} ${teams.length} 个团队与角色名。要每个角色的简介就传 team。）`
+				: "";
 			return { content: [{ type: "text", text: out.join("\n").trimEnd() + hint + hiddenNote }], details: undefined };
 		},
 	});
