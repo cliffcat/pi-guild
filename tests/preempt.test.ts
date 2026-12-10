@@ -491,10 +491,10 @@ describe("S3 溢出增量 + 容量读数", () => {
 	test("溢出放行/归还都在 childSlots 同一处，且两者互斥（不能多减）", () => {
 		const s = src();
 		// acquire 失败后走溢出，不另起一套槽
-		expect(s).toMatch(/if \(!childSlots\.acquire\(\)\) \{[\s\S]{0,900}shouldOverflow\(/);
+		expect(s).toMatch(/if \(!childSlots\.acquire\(slotKind\)\) \{[\s\S]{0,900}shouldOverflow\(/);
 		// finally 里二选一
 		expect(s).toContain("if (usedOverflow) {");
-		expect(s).toMatch(/\} else childSlots\.release\(\);/);
+		expect(s).toMatch(/\} else childSlots\.release\(slotKind\);/);
 		// 减法那一行必须真在 —— 只判 `if (usedOverflow)` 的话，把减号删掉测试不会红
 		// （溢出能力用一次就永久消失，而这正是方案 §5.2 点名的坑）。
 		expect(s).toContain("overflowUsed--;");
@@ -504,7 +504,7 @@ describe("S3 溢出增量 + 容量读数", () => {
 		const s = src();
 		// shouldOverflow 的调用点必须只出现在 children-limit 分支内
 		const callIdx = s.indexOf("shouldOverflow({");
-		const limitIdx = s.indexOf("childSlots.acquire()");
+		const limitIdx = s.indexOf("childSlots.acquire(slotKind)");
 		const failIdx = s.indexOf('failEarly("children-limit"', callIdx);
 		expect(callIdx).toBeGreaterThan(limitIdx);
 		expect(failIdx).toBeGreaterThan(callIdx); // 拒的那条在放行判断之后

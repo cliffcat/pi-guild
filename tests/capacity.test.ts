@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { queuedSlotsNote } from "../extensions/subagent/index.ts";
+import { backgroundSlotsNote, queuedSlotsNote } from "../extensions/subagent/index.ts";
 
 const src = readFileSync(join(import.meta.dir, "..", "extensions/subagent/index.ts"), "utf8");
 
@@ -40,6 +40,31 @@ describe("concurrency 参数描述不许与实际调度矛盾", () => {
 
 	test("说明超过槽位不会提高并行度（否则主 agent 会以为调大就行）", () => {
 		expect(src).toContain("cannot increase real parallelism");
+	});
+});
+
+describe("background 回执要说清「后台额度」与「并发」是两个数（D5）", () => {
+	// architect 评审的 Major：派 4 个后台 + concurrency 4，旧文案返回空串 →
+	// 回执说「已派出 4 个」，实际第 4 个在 acquire 就被拒。
+	const note = (count: number, conc: number, cap = 3) => backgroundSlotsNote(count, conc, cap);
+
+	test("派 4 个后台、上限 3 → 明说会拒 1 个，不能承诺「都会起来」", () => {
+		const out = note(4, 4, 3);
+		expect(out).toContain("后台并发上限 3");
+		expect(out).toContain("会被拒");
+		expect(out).not.toContain("不会失败"); // 这句在这里是假话
+	});
+
+	test("派 3 个后台、上限 3、并发 2 → 排队 1 个且承诺不失败", () => {
+		const out = note(3, 2, 3);
+		expect(out).toContain("并发上限 2");
+		expect(out).toContain("其余 1 个排队等槽");
+		expect(out).toContain("不会失败");
+	});
+
+	test("没超额 → 空串", () => {
+		expect(note(3, 3, 3)).toBe("");
+		expect(note(2, 4, 3)).toBe("");
 	});
 });
 

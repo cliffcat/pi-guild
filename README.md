@@ -28,7 +28,7 @@ subagent_collect    fetch results of background runs
 subagent_continue   resume a failed run in its original session
 ```
 
-**Verified by tests, not claims:** `bun run test` → 932 passing, 0 failing across 39 files. `bun scripts/mutation-check.ts` injects 232 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 985 passing, 0 failing across 40 files. `bun scripts/mutation-check.ts` injects 250 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 
@@ -203,7 +203,7 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 | Env var | Default | Meaning |
 |---|---|---|
 | `PI_SUBAGENT_MAX_DEPTH` | `2` | Nesting depth. At the ceiling the `subagent*` tools are *removed from the child*, not denied after a call |
-| `PI_SUBAGENT_MAX_CHILDREN` | `4` | Concurrent children **per process** — not a global cap |
+| `PI_SUBAGENT_MAX_CHILDREN` | `4` | Concurrent children **per process** — not a global cap. Background runs cap at `max - 1` so one slot is always reservable for foreground dispatch |
 | `PI_SUBAGENT_DEPTH` | `0` | Set by the extension when spawning; don't set it yourself |
 | `PI_TASK_ORIGIN` | `terminal` | Which channel this session counts as. Decides which teams are visible |
 | `PI_SUBAGENT_READONLY` | unset | Set by the extension when a `readOnly` dispatch spawns. A child inherits it and **cannot widen itself** |
@@ -218,7 +218,7 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 | `PI_SUBAGENT_ROLE_MODELS` | `on` | `on` / `no-default` / `off`. `no-default` keeps `roleModels` but skips the per-model default level; `off` ignores the config layer. Unknown values fail open |
 | `PI_CHANNEL_SENDER` | `~/.pi/agent/channel-sender.mjs` | ESM module exporting `sendToChannel`, used for cross-channel broadcast. Missing module → desktop notification only, dispatching unaffected |
 
-`PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. By default `PI_SUBAGENT_OVERFLOW=0`, so a layer caps at **4** children (depth 2 worst case: `4 + 4×4 = 20` processes). If you opt in to `PI_SUBAGENT_OVERFLOW=4`, per layer it's `4 + 4 = 8`, and depth 2 worst case becomes `8 + 8×8 = 72` processes (~14 GB median, ~45 GB peak) — do that only on a machine with headroom. `PI_SUBAGENT_MAX_DEPTH=1` caps a layer at its own limit.
+`PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. Background dispatches get `max - 1` of those slots (one is kept for foreground, so dispatching 4 background tasks rejects the 4th rather than locking the session out for up to 85 minutes). By default `PI_SUBAGENT_OVERFLOW=0`, so a layer caps at **4** children (depth 2 worst case: `4 + 4×4 = 20` processes). If you opt in to `PI_SUBAGENT_OVERFLOW=4`, per layer it's `4 + 4 = 8`, and depth 2 worst case becomes `8 + 8×8 = 72` processes (~14 GB median, ~45 GB peak) — do that only on a machine with headroom. `PI_SUBAGENT_MAX_DEPTH=1` caps a layer at its own limit.
 
 ## Module map
 

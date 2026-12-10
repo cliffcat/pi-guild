@@ -2,6 +2,43 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Changed
+
+- **后台派活上限独立一档**（D5，2026-12-10；公子拍板选 B）：`ChildSlots.acquire(kind)` 分前台/后台两个计数，后台最多 `MAX_CHILDREN - 1`（默认 3），总预算不变、永远给前台留一格。此前 parallel >1 默认后台，派 4 个后台任务就锁死整个会话最长 85 分钟，而五个 subagent 工具里没有 kill —— 主 agent 侧无出口。kind 在 acquire 那一刻定死，被抢占的前台批次**仍算前台**（不做跨池转移）。`subagent_status` 多印一项「后台 x/3」，后台额度满时的错误文案点明是哪一档（旧文案说「已达上限 4」会误导）。**后台永远不借溢出槽**（3 后台 + 1 前台时 `slotsUsed` 已到总数，借了就把保留位吃光）；**派活回执**改用 `backgroundSlotsNote` 分开说「后台额度」与「并发」——超额时明说会被拒，不再是「都会起来，不会失败」。工具描述与 README 同步写出这个限制。
+
+### Fixed
+
+- **并行工具下的忙闲判据**（D3a，2026-12-10）：并行事件序 `start(A) start(B) end(A) end(B)` 导致 `end(A)` 清空 `lastTool` 而 B 还在跑，三个后果 —— 误判卡死 / 超时 `busy` 判错（少续命一轮）/ 写范围占位从 `ORPHAN_MAX_AGE_MS`（490 分钟）缩到 `IDLE_RELEASE_MS`（10 分钟）（B 还在写文件时放行，静默撞车）。新增 `inflightCount` + `toolBusyNow`；三个判据点（`stuck.ts` 的 `toolBusy`、`index.ts` 的 `busy`、`releaseBoundMs`）与状态降级、`mergeRunView` 全部改用它，老台账回落 `lastTool`。**`lastTool` 语义没动**（footer 仍显示「正在跑什么」，不碰 `render.ts` 的时间不变量）。
+- **冷启动卡死门控**（D4，2026-12-10）：`hasProgress` 只认 `turns`/`toolCalls`，首轮流式过但一轮没完成、也没调工具的 run 永不判卡死。新增 `sawStream`（只在 `message_update` 置位，**不用 `heardEvent`** —— 它 `message_start` 就置位，非流式网关会把长推理误报成卡死）。实测 29 条 `run.stuck` 全部有进展，这条路径此前从没触发过。
+- **子进程驻留量上限**（`docs/未修缺陷修复方案.md` 的 D1/D2/D6/D7，2026-12-10）：
+  - `stderr` 内存无上限 → `appendCapped` + `STDERR_CAP=4000`（与落盘 `slice(-4000)` 同值，不留死容量）
+  - `messages` 内存无上限 → `pushMessageCapped` + `MESSAGES_CAP=200`（纯尾部；`.out.json` 本来就不存 messages，不丢盘上证据）
+  - `stderr` 缺 `StringDecoder`（中文报错落在 64KB pipe 边界被切成 U+FFFD）→ 补上，与 stdout 同款
+  - `stdout` 行缓冲无上限 → `appendLineCapped` + `STDOUT_LINE_CAP=8MB`，超限丢弃并记一条 `stdout-parse`（**先处理同块的完整行再判溢出**，否则超长半行之前的 `message_end` 会被连带丢掉）
+  - 顺带：启动失败诊断改用独立的 `appendHead`（stderr 只保尾会让第一行真因丢失）
+  验收：`bun test` 982 pass / 0 fail（新增 `tests/buffer.test.ts` 17 条）；
+  `mutation-check` 250/250（新增 M258a-p）；`typecheck-gate` 0 错；`check-docs` 一致。
+- **派齐哨兵不再把排队成员报成「从未启动」**：后台 parallel 也走并发池（默认 2、上限 4），
+  派 8 个时后 6 个在 60 秒那刻还没 spawn —— 原文的 `neverStartedSessionIds` 只看台账有没有，
+  于是把正常排队的 6 个全报成「60 秒内从未启动」，与回执「排队不会失败」自相矛盾。
+  新增纯函数 `parityMissing(planned, pending, ledger, concurrency)`：并发池按序启动
+  （已完成 D 个 → 最多拉起 D+C 个），只报「该起来却没起来」的；哨兵改调它。
+  5 条新测试（红→绿）+ 2 个变异锚点 M252a/M252b 钉住。
+- **软链 `.learnings` 仓的沉淀提醒补回**：2026-12-08 用 `[ ! -L .learnings ]` 修掉
+  「每次提交都被误拦」时把提醒一起跳过了。现在真目录走原判据（可拦），软链看目标仓
+  有没有未提交的 `.learnings` 改动 —— 有就提醒去那边提交，**不拦本仓提交**。
+
+### 补记（0.2.0 已合入但 CHANGELOG 漏写）
+
+- **kill 靶子不筛 `preemptedBatches`**：`killPreemptedBatches` 用 `readRuns()` 读盘 +
+  `killTargets(onDisk, livePids)`，台账里**任意 running 的 run**都在靶子里 —— 后台批次
+  从没被抢占过也必须能杀。此前只记了「按 pid 精准定位」，漏了这条语义。
+- **appendEntry 卡死告警可见**（`req-3352`，`/entrycheck` 真机验）：界面出现
+  「⚠ 子任务卡住：…」+ sessionId 行；session JSONL 里是 `type=custom` / 无 `content`，
+  **不进模型上下文**。此前只在「卡死告警走两条通道」里泛述，没记这个验收结论。
+
 ## [0.2.0] — 2026-12-08
 
 ### Changed（默认行为变化）

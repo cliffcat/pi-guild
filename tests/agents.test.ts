@@ -1217,7 +1217,7 @@ describe("structural — 闸的释放位置", () => {
 
 	test("release 必须在 finally 里（exit/kill/超时/abort 四条路径共用出口）", () => {
 		const finallyIdx = src.indexOf("} finally {");
-		const releaseIdx = src.indexOf("childSlots.release()");
+		const releaseIdx = src.indexOf("childSlots.release(slotKind)");
 		expect(finallyIdx).toBeGreaterThan(-1);
 		expect(releaseIdx).toBeGreaterThan(finallyIdx);
 		// 紧跟 finally 开头，别散落在别处。窗口放宽过一次：溢出槽归还需要
@@ -1231,7 +1231,7 @@ describe("structural — 闸的释放位置", () => {
 	test("acquire 必须在 try 之前（失败早退不占槽）", () => {
 		// 之前这里取的是 `} finally {` 的位置，变量名叫 tryIdx 但拿的是 finally ——
 		// 那条断言从写下的那天起就不可能失败（finally 永远在 try 之后）。
-		const acquireIdx = src.indexOf("childSlots.acquire()");
+		const acquireIdx = src.indexOf("childSlots.acquire(slotKind)");
 		expect(acquireIdx).toBeGreaterThan(-1);
 		// 从 acquire 往后找**同一个函数里**的 try —— 文件里还有别处的 try
 		const after = src.slice(acquireIdx);
@@ -2187,5 +2187,89 @@ describe("两条路径用同一个判据（不是各写一套）", () => {
 
 	test("文案只有一个来源：不许在 index.ts 里手写「改成」", () => {
 		expect(idx).not.toContain("把 agent 改成");
+	});
+});
+
+/**
+ * D5：后台单独一档上限，永远给前台留一格。
+ *
+ * 痛点是「工具把自己锁死」：`0.2.0` 之后 parallel >1 默认后台，派 4 个后台任务
+ * 就占满全部 4 槽，此后任何前台/并行派活都被 children-limit 拒，最长 85 分钟
+ *（`DEFAULT_TIMEOUT_MS` 20min × (1+3 续命) + 5min 宽限）。五个工具里**没有 kill**，
+ * 主 agent 侧无出口，只能等人按快捷键。
+ *
+ * 定案（公子 2026-12-10）：选 B —— 后台上限 3（`MAX_CHILDREN - 1`），总预算不变；
+ * 被抢占的前台批次**算同一批次**，不跨池转移（kind 在 acquire 那一刻定，之后不变）。
+ */
+describe("ChildSlots — 后台上限单独一档（D5）", () => {
+	test("后台最多占 max-1，第 4 个后台被拒", () => {
+		const s = new ChildSlots(4);
+		expect(s.acquire("background")).toBe(true);
+		expect(s.acquire("background")).toBe(true);
+		expect(s.acquire("background")).toBe(true);
+		expect(s.acquire("background")).toBe(false); // 第 4 个后台 → 拒
+		expect(s.size).toBe(3);
+	});
+
+	test("3 个后台占满后，前台仍然拿得到槽（核心保证）", () => {
+		const s = new ChildSlots(4);
+		s.acquire("background");
+		s.acquire("background");
+		s.acquire("background");
+		expect(s.acquire("foreground")).toBe(true);
+		expect(s.size).toBe(4);
+	});
+
+	test("前台仍可占满 4 槽（前台没被削）", () => {
+		const s = new ChildSlots(4);
+		expect(s.acquire("foreground")).toBe(true);
+		expect(s.acquire("foreground")).toBe(true);
+		expect(s.acquire("foreground")).toBe(true);
+		expect(s.acquire("foreground")).toBe(true);
+		expect(s.acquire("foreground")).toBe(false);
+		expect(s.size).toBe(4);
+	});
+
+	test("后台在前台占着时也受总上限约束（不会超发）", () => {
+		const s = new ChildSlots(4);
+		s.acquire("foreground");
+		s.acquire("foreground");
+		s.acquire("foreground");
+		expect(s.acquire("background")).toBe(true); // 第 4 个槽
+		expect(s.size).toBe(4);
+		expect(s.acquire("background")).toBe(false); // 总量满了
+	});
+
+	test("默认 kind = foreground（老调用点行为不变）", () => {
+		const s = new ChildSlots(2);
+		expect(s.acquire()).toBe(true);
+		expect(s.acquire()).toBe(true);
+		expect(s.acquire()).toBe(false);
+		expect(s.size).toBe(2);
+	});
+
+	test("释放后计数各自回落，后台额度跟着恢复", () => {
+		const s = new ChildSlots(4);
+		s.acquire("background");
+		s.acquire("background");
+		s.acquire("background");
+		expect(s.acquire("background")).toBe(false);
+		s.release("background");
+		expect(s.acquire("background")).toBe(true);
+		expect(s.size).toBe(3);
+	});
+
+	test("多余 release 不把两个计数压成负数", () => {
+		const s = new ChildSlots(4);
+		s.release("background");
+		s.release("foreground");
+		expect(s.size).toBe(0);
+		expect(s.acquire("foreground")).toBe(true);
+	});
+
+	test("max=1 时后台一个都拿不到（上限 0），前台仍可用", () => {
+		const s = new ChildSlots(1);
+		expect(s.acquire("background")).toBe(false);
+		expect(s.acquire("foreground")).toBe(true);
 	});
 });

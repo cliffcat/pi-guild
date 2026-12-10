@@ -9,7 +9,7 @@
  * 反过来不允许 —— 台账不该知道卡死怎么判。
  */
 import { type RunRecord, RUN_WRITE_INTERVAL_MS } from "./runs.ts";
-import { toolInProgress } from "./result.ts";
+import { toolBusyNow, toolInProgress } from "./result.ts";
 
 /**
  * 卡死吗？**唯一的判据实现** —— `stuckInfo`（读盘）与 `watchStuck`（读内存）都走这里。
@@ -32,6 +32,8 @@ export function isStuckNow(
 	i: {
 		status: string;
 		lastTool?: string;
+		/** 此刻有几个工具在跑（并行正确）。没这个字段就回落 `lastTool`。 */
+		inflightCount?: number;
 		lastEventTs: number;
 		idleWindowMs?: number;
 		/** 是否已有产出（轮次或工具调用）。冷启动阶段不算卡死。 */
@@ -53,9 +55,11 @@ export function isStuckNow(
 	const idleMs = Math.max(0, now - i.lastEventTs);
 	// `lastEventTs` 在 `tool_execution_start` 时被刷新（单工具时 `idleMs` 就是它已跑多久；
 	// 工具期间子进程写 stderr 也会刷新 —— 那种情况下它变成「距最后一次输出」），所以这里
-	// 不需要另存工具启动时刻；但并行多工具时 `tool_execution_end` 会先清掉 `lastTool`，
-	// 剩下的那个就从「在跑」变成「无工具」（既有局限，本批不动）。
-	const toolBusy = toolInProgress(i.lastTool, idleMs, i.toolCeilingMs);
+	// 不需要另存工具启动时刻。
+	//
+	// **并行多工具时不能只看 `lastTool`**：`end(A)` 会无条件清空它，而 B 还在跑。
+	// 用 `toolBusyNow` 读 `inflightCount`（老台账回落 `lastTool`）。
+	const toolBusy = toolInProgress(toolBusyNow(i), idleMs, i.toolCeilingMs);
 	if (i.status !== "running" || toolBusy || i.idleWindowMs === undefined) return { stuck: false, idleMs };
 	if (!i.hasProgress) return { stuck: false, idleMs };
 	const window = Math.max(i.idleWindowMs, 2 * RUN_WRITE_INTERVAL_MS);
@@ -68,9 +72,10 @@ export function stuckInfo(r: RunRecord, now = Date.now()): { stuck: boolean; idl
 		{
 			status: r.status,
 			lastTool: r.lastTool,
+			inflightCount: r.inflightCount,
 			lastEventTs: r.lastEventTs ?? r.updatedAt,
 			idleWindowMs: r.idleWindowMs,
-			hasProgress: r.turns > 0 || r.toolCalls > 0,
+			hasProgress: r.turns > 0 || r.toolCalls > 0 || r.sawStream === true,
 			// 一个工具花光整轮声明预算 = 可疑；老台账没有 timeoutMs 就退回旧行为。
 			toolCeilingMs: r.timeoutMs,
 		},
@@ -103,7 +108,7 @@ export function watchStuck(i: {
 	/** 判定间隔，默认 `stuckPollMs(windowMs)`。注入只为让测试不用等 1 秒。 */
 	pollMs?: number;
 	/** 每轮现取：内存里的值比盘上的新（盘上最多落后一个写盘节流）。 */
-	state: () => { lastTool?: string; lastEventTs: number; hasProgress?: boolean; toolCeilingMs?: number };
+	state: () => { lastTool?: string; inflightCount?: number; lastEventTs: number; hasProgress?: boolean; toolCeilingMs?: number };
 	onStuck: (s: { idleMs: number }) => void;
 	/**
 	 * `onStuck` 抛错时收。**必须有** —— 它在 `setInterval` 回调里跑，抛出即未捕获异常，
@@ -131,6 +136,7 @@ export function watchStuck(i: {
 			{
 				status: "running",
 				lastTool: s.lastTool,
+				inflightCount: s.inflightCount,
 				lastEventTs: s.lastEventTs,
 				idleWindowMs: i.windowMs,
 				hasProgress: s.hasProgress ?? true,

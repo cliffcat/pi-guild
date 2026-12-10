@@ -988,21 +988,39 @@ export function childExcludeTools(depth: number, maxDepth: number, readOnly = fa
  */
 export class ChildSlots {
 	private live = 0;
+	private background = 0;
 	constructor(private readonly max: number) {}
 
-	/** 拿到槽返回 true，满了返回 false（不增加计数）。 */
-	acquire(): boolean {
+	/**
+	 * 拿槽。满了返回 false（不增加计数）。
+	 *
+	 * `kind` 在**这一刻**定下，之后不变 —— 被抢占的前台批次仍算前台（公子 2026-12-10：
+	 * 「始终是同一批次的任务」，不做跨池转移）。
+	 *
+	 * 后台单独一档上限 `max - 1`，永远给前台留一格：不然派 4 个后台任务就把整个会话
+	 * 的派活锁死最长 85 分钟，而 subagent 五个工具里没有 kill，主 agent 侧无出口。
+	 * 总预算不变（仍是 `max`）。
+	 */
+	acquire(kind: "foreground" | "background" = "foreground"): boolean {
 		if (this.live >= this.max) return false;
+		if (kind === "background" && this.background >= Math.max(0, this.max - 1)) return false;
 		this.live++;
+		if (kind === "background") this.background++;
 		return true;
 	}
 
-	release(): void {
+	release(kind: "foreground" | "background" = "foreground"): void {
 		if (this.live > 0) this.live--;
+		if (kind === "background" && this.background > 0) this.background--;
 	}
 
 	get size(): number {
 		return this.live;
+	}
+
+	/** 其中有多少是后台。`capacityReading` / `subagent_status` 用它报两个数。 */
+	get backgroundSize(): number {
+		return this.background;
 	}
 }
 

@@ -9,6 +9,13 @@ import type { Message } from "@earendil-works/pi-ai";
 
 export type AgentScope = "user" | "project" | "both";
 
+/** 子进程 stderr 的内存驻留上限。与落盘 `slice(-4000)` 同值 —— 超过就没人读了。 */
+export const STDERR_CAP = 4000;
+/** 子进程输出行缓冲的单项上限（不带换行的长块不能无限拼）。 */
+export const STDOUT_LINE_CAP = 8 * 1024 * 1024;
+/** `SingleResult.messages` 的条数上限。消费方向全是从末尾找，所以只留尾。 */
+export const MESSAGES_CAP = 200;
+
 /**
  * 最后一条 assistant 消息里的**全部**文本段（按顺序拼接）。空 = 没有任何结论。
  *
@@ -16,6 +23,67 @@ export type AgentScope = "user" | "project" | "both";
  * 只留第一段会把后面的内容静默丢掉，而 `output` 是主 agent 唯一能看到的东西。
  * 现网 400 个会话抽样里还没出现过多段（所以这条不是已知损失，是防止将来的静默丢内容）。
  */
+
+/**
+ * 追加并只保留尾部 `cap` 个码元。
+ *
+ * 为什么是尾部：stderr 的读取方（落盘 `slice(-4000)`、启动失败取头部 300）都只看尾部/短文本，
+ * 内存里留全量只有峰值开销没有观测收益。
+ *
+ * ⚠ 启动失败那条取的是**头部** 300 —— 只在 `turns === 0`（一个轮次都没跑完）时用，
+ * 那类 stderr 是单条错误、远短于上限，所以保尾不会截掉它。
+ */
+export function appendCapped(prev: string, chunk: string, cap: number): string {
+	const next = prev + chunk;
+	return next.length > cap ? next.slice(-cap) : next;
+}
+
+/**
+ * 只保留**头部** `cap` 个码元（到长度就不再追加）。
+ *
+ * 为什么还需要头部：`appendCapped` 只保尾，而启动失败的诊断看的是**第一行**
+ *（`turns === 0` 时真正的原因在开头）。两份各留一小段，比把尾部上限做大便宜得多。
+ */
+export function appendHead(prev: string, chunk: string, cap: number): string {
+	if (prev.length >= cap) return prev;
+	return (prev + chunk).slice(0, cap);
+}
+
+/**
+ * push 一条消息并只保留尾部 `cap` 条。
+ *
+ * **不保留首条**：`messages` 里只有 assistant / toolResult，任务文本在 `SingleResult.task`，
+ * 从不进这个数组 —— 保住首条只会在展开态里造成「toolCall 在、对应 toolResult 被丢」的错位。
+ * 所有消费方（`getFinalOutput` / `getDisplayItems` / 倒序找 assistant）都从末尾找。
+ */
+export function pushMessageCapped<T>(list: T[], msg: T, cap: number): void {
+	list.push(msg);
+	if (list.length > cap) list.splice(0, list.length - cap);
+}
+
+/**
+ * 行缓冲追加：切出完整行，余下的半行留在 buffer 里；但半行也有上限。
+ *
+ * 为什么需要上限：子进程可能输出不带换行的长块（二进制、超长单行），
+ * `buffer += ...` 就无限涨，而且**没有任何落盘出口能看出来**。
+ */
+export function appendLineCapped(
+	prev: string,
+	chunk: string,
+	cap: number,
+): { buffer: string; lines: string[]; overflowed: boolean } {
+	const next = prev + chunk;
+	const parts = next.split("\n");
+	const buffer = parts.pop() ?? "";
+	if (buffer.length > cap) {
+		// 尾部的半行超上限：它是垃圾（二进制 / 超长单行），丢掉。
+		// 同一块里**前面那些完整行仍然要处理** —— `prev` 进入时必然 ≤ cap
+		//（上一轮超限时已经清空），所以 `parts` 里没有跨轮的残渣。
+		return { buffer: "", lines: parts, overflowed: true };
+	}
+	return { buffer, lines: parts, overflowed: false };
+}
+
 export function getFinalOutput(messages: Message[]): string {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const msg = messages[i];
@@ -153,6 +221,17 @@ export interface SingleResult {
 	declaredTimeoutMs?: number;
 	/** 本次尝试的实际墙钟（ms），不含续跑前的空档。 */
 	elapsedMs?: number;
+	/**
+	 * 收到过 assistant 流式输出（`message_update`）。卡死判据用它区分
+	 * 「真冷启动」与「已开始产出后静默」——见 `stuck.ts` 的 `hasProgress`。
+	 */
+	sawStream?: boolean;
+	/**
+	 * 此刻有几个工具在跑。**并行工具下唯一正确的忙闲信号** —— `lastTool` 会被
+	 * 先结束的那个清空（`start(A) start(B) end(A) end(B)`），而 B 还在跑。
+	 * 老台账没有这个字段 → 回落 `lastTool`（见 `toolBusyNow`）。
+	 */
+	inflightCount?: number;
 }
 
 /**
@@ -195,20 +274,45 @@ export interface SubagentDetails {
 }
 
 /**
+ * 此刻有没有工具在跑。
+ *
+ * **为什么需要它而不是直接看 `lastTool`**：并行工具下宿主事件序是
+ * `start(A) start(B) end(A) end(B)`（`extensions.md:792-796`），`end(A)` 会把
+ * `lastTool` 无条件清空 —— 而 B 还在跑。三个后果：判卡误报、超时 `busy` 判错
+ *（少续命一轮）、写范围占位从 85 分钟缩到 10 分钟（B 还在写文件时放行 → 真撞车）。
+ *
+ * **不改 `lastTool` 语义**：它还兼着 footer 的「正在跑什么」，改了会打掉
+ * `render.ts` 的「`lastEventTs` 非空时就是该工具开始时刻」不变量（会印 `bash 0s`）。
+ * `inflightCount` 是新增的**并行正确**信号，老台账没有就回落 `lastTool`。
+ */
+export function bumpInflight(prev: number | undefined, delta: 1 | -1): number {
+	// 从没开过工具时收到 end（事件丢失 / 乱序）不写 0：写 0 会让 `toolBusyNow`
+	// 不再回落 `lastTool`，把「工具其实还在跑」判成不忙。
+	if (prev === undefined && delta < 0) return 0;
+	return Math.max(0, (prev ?? 0) + delta);
+}
+
+export function toolBusyNow(r: { inflightCount?: number; lastTool?: string }): boolean {
+	return r.inflightCount !== undefined ? r.inflightCount > 0 : Boolean(r.lastTool);
+}
+
+/**
  * 「有工具正在执行」—— **唯一判据**，两个消费者共用：
  * 超时续命（`decideTimeoutAction` 的 `busy`）与卡死检测（`isStuckNow` 的 `toolBusy`）。
  *
- * 必须带上限：`lastTool` 在 `tool_execution_start` 设、`tool_execution_end` 才清，所以它只
- * 证明「最后一个事件是工具开始」，不证明工具还在动。卡在 `poll()` 的 python、等 stdin 的
- * 脚本、被 SIGSTOP 的子进程都让它永久非空。2026-11-12 实测：一条 `python3 … --help | head -20`
+ * 入参是「忙不忙」布尔而不是 `lastTool`：并行工具下 `lastTool` 会被先结束的那个清掉，
+ * 用 `toolBusyNow(...)` 算出来再传进来（见它上面的注释）。
+ *
+ * 必须带上限：光凭「忙」不证明工具还在动。卡在 `poll()` 的 python、等 stdin 的
+ * 脚本、被 SIGSTOP 的子进程都会让它永久为真。2026-11-12 实测：一条 `python3 … --help | head -20`
  * （脚本没 argparse，实际整跑全套变异）跑了 82 分钟，状态栏全程绿点，告警一次没响 —— 同时
  * 超时体系还在「有工具在跑，继续续命」。
  *
  * `ceilingMs` 就是派活方声明的单轮预算（`timeoutMs`）：一个工具花光整轮预算 = 可疑。
  * `undefined`（老台账 / 调用方没传）时退回旧行为 —— 不过这本身是个保守选择题，不是正确性。
  */
-export function toolInProgress(lastTool: string | undefined, idleMs: number, ceilingMs?: number): boolean {
-	return Boolean(lastTool) && (ceilingMs === undefined || idleMs < ceilingMs);
+export function toolInProgress(busy: boolean, idleMs: number, ceilingMs?: number): boolean {
+	return busy && (ceilingMs === undefined || idleMs < ceilingMs);
 }
 
 /**

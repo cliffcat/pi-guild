@@ -27,6 +27,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { toolBusyNow } from "../extensions/subagent/result.ts";
 
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi/agent");
 const RUNS = path.join(AGENT_DIR, "subagent-runs");
@@ -81,6 +82,7 @@ interface RunRow {
 	turns: number;
 	toolCalls: number;
 	lastTool?: string;
+	inflightCount?: number;
 	startedAt: number;
 	writeScope?: string[];
 	stuckAt?: number;
@@ -246,7 +248,7 @@ async function verifyStuck(opts: Opts): Promise<boolean> {
 		// turns>0 = 已经有产出（判据的硬门槛）；lastTool 为空 = 没有工具在跑
 		// （台账写入有 2s 节流，所以 500ms 轮询才抓得住这个窗口）
 		target = readRuns()
-			.filter((r) => r.status === "running" && r.cwd.startsWith(opts.cwd) && r.turns > 0 && !r.lastTool && r.startedAt >= t0)
+			.filter((r) => r.status === "running" && r.cwd.startsWith(opts.cwd) && r.turns > 0 && !toolBusyNow(r) && r.startedAt >= t0)
 			.sort((a, b) => b.startedAt - a.startedAt)[0];
 		pids = descendants(proc.pid ?? 0);
 		if (target && pids.length) break;

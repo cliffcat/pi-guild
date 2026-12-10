@@ -169,3 +169,18 @@ describe("读数实现约束（断源码，不断常量）", () => {
 		expect(body).toContain("os.cpus().length");
 	});
 });
+
+describe("shouldOverflow — 后台永远不借溢出槽（D5 配套）", () => {
+	const base = { slotsUsed: 4, maxChildren: 4, preemptedBatches: 1, overflowUsed: 0, limit: 4 };
+
+	test("同样槽满 + 有被抢占批次：前台可借，后台不可", async () => {
+		const { shouldOverflow } = await import("../extensions/subagent/overflow.ts");
+		expect(shouldOverflow({ ...base, kind: "foreground" })).toBe(true);
+		expect(shouldOverflow({ ...base, kind: "background" })).toBe(false);
+	});
+
+	test("不传 kind → 按前台处理（老调用点行为不变）", async () => {
+		const { shouldOverflow } = await import("../extensions/subagent/overflow.ts");
+		expect(shouldOverflow(base)).toBe(true);
+	});
+});

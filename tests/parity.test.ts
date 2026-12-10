@@ -53,7 +53,7 @@ describe("接缝：background 必须先登记再起哨兵（否则哨兵看不�
 		const at = src.indexOf("async function startBackgroundInvocation");
 		const end = src.indexOf("\n}\n", src.indexOf("void task", at));
 		const body = src.slice(at, end > 0 ? end : at + 12000);
-		expect(body).toContain("neverStartedSessionIds");
+		expect(body).toContain("parityMissing");
 	});
 });
 
@@ -86,5 +86,62 @@ describe("background 占位的源头（回归的根）", () => {
 		expect(at).toBeGreaterThan(0);
 		const body = src.slice(at, src.indexOf("// 不绑 execute 的 signal", at));
 		expect(body).not.toContain("queued: true");
+	});
+});
+
+/**
+ * 排队中的成员不是「从未启动」。
+ *
+ * 后台批次也走并发池（`mapWithConcurrencyLimit`，默认 2、上限 4）。派 8 个时
+ * 后 6 个在 60 秒哨兵那一刻可能压根还没 spawn —— 台账里自然没有它们。
+ * 旧判据（`neverStartedSessionIds` 只看台账）会把它们全报成「从未启动」，
+ * 与回执里那句「其余 N 个排队等槽 —— 它们会依次起来，不会失败」自相矛盾。
+ *
+ * 并发池**按数组顺序**启动（`nextIndex++`），所以某刻已启动的必然是前缀：
+ * 已完成 D 个 → 最多拉起 D + C 个，再往后的都在排队。
+ */
+import { parityMissing } from "../extensions/subagent/runs.ts";
+
+describe("parityMissing：排队中的成员不算「从未启动」", () => {
+	const ids8 = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+	test("8 派 2、台账空 → 只报该起来的前 2 个，后 6 个在排队", () => {
+		expect(parityMissing(ids8, ids8, [], 2)).toEqual(["a", "b"]);
+	});
+
+	test("8 派 2、前 2 个在跑 → 都在排队，一个都不报", () => {
+		const ledger = [
+			{ sessionId: "a", status: "running" },
+			{ sessionId: "b", status: "running" },
+		];
+		const pending = ["c", "d", "e", "f", "g", "h"];
+		expect(parityMissing(ids8, pending, ledger, 2)).toEqual([]);
+	});
+
+	test("8 派 2、前 2 个 done、第 3 个在跑 → 第 4 个该起了没起，报它", () => {
+		const ledger = [
+			{ sessionId: "a", status: "done" },
+			{ sessionId: "b", status: "done" },
+			{ sessionId: "c", status: "running" },
+		];
+		const pending = ["d", "e", "f", "g", "h"];
+		// 已完成 2 → 可拉起 2+2=4 个，前 4 个里只有 d 缺失
+		expect(parityMissing(ids8, pending, ledger, 2)).toEqual(["d"]);
+	});
+
+	test("4 派 1（原始故障）：只起来 1 个 → 另外 3 个全报", () => {
+		const ids4 = ["a", "b", "c", "d"];
+		const ledger = [{ sessionId: "a", status: "running" }];
+		expect(parityMissing(ids4, ids4, ledger, 4)).toEqual(["b", "c", "d"]);
+	});
+
+	test("已经跑完回来的不再报（旧缺陷的回归）：b 完成且已移出 pending", () => {
+		const ledger = [
+			{ sessionId: "a", status: "running" },
+			{ sessionId: "b", status: "done" },
+		];
+		// b 跑完已从 backgroundBatches 摘掉
+		const pending = ["a", "c", "d"];
+		expect(parityMissing(["a", "b", "c", "d"], pending, ledger, 2)).toEqual(["c"]);
 	});
 });

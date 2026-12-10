@@ -8,7 +8,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { UsageStats } from "./result.ts";
+import { toolBusyNow, type UsageStats } from "./result.ts";
 // type-only：运行时被擦除，`scope.ts` 仍是零运行时依赖。用它而不是另写一份结构相同的
 // `ActiveScope`，是因为两份声明靠「形似」同步时，任一侧加 optional 字段都不会报错。
 import type { RunningScope } from "./scope.ts";
@@ -127,6 +127,17 @@ export interface RunRecord {
 	 * 时刻，所以它对「有没有事件」完全无信息。
 	 */
 	heardEvent?: boolean;
+	/**
+	 * 收到过 **assistant 流式输出**（`message_update`）。比 `heardEvent` 窄 ——
+	 * `heardEvent` 在 `touch()` 里置位，而 `message_start` 就会调 `touch()`，非流式网关下
+	 * 「发出请求后长推理」会被当成已开工。卡死判据用它区分「真冷启动」与「已开始产出后静默」。
+	 */
+	sawStream?: boolean;
+	/**
+	 * 此刻有几个工具在跑（并行正确）。老台账没有 → 回落 `lastTool`。
+	 * 消费方：`stuck.ts` 的判卡、`index.ts` 的 `busy`、`releaseBoundMs` 的占位档。
+	 */
+	inflightCount?: number;
 	startedAt: number;
 	/**
 	 * 本次尝试（第 N 次）的起点。`startedAt` 是**任务线**首次起点、续跑不重置，
@@ -299,6 +310,42 @@ export function neverStartedSessionIds(planned: readonly string[], ledger: reado
 }
 
 /**
+ * 派齐哨兵真正该报的人：**该起来却没起来**的，不是**还在排队**的。
+ *
+ * 后台批次也走并发池（`mapWithConcurrencyLimit`，默认 2、上限 4）。派 8 个时，
+ * 60 秒那一刻后 6 个可能压根还没 spawn —— 台账里自然没有它们。只按
+ * `neverStartedSessionIds` 判会把 6 个正常排队的报成「从未启动」，与回执里
+ * 「其余 N 个排队等槽 —— 它们会依次起来，不会失败」自相矛盾。
+ *
+ * 并发池按数组顺序启动（`nextIndex++`），所以在跑的必然是前缀：
+ * 已完成 D 个 → 最多拉起 D + C 个；再靠后的还在排队。
+ *
+ * @param planned 计划顺序（= 启动顺序），全量
+ * @param pending 还没回来的（`backgroundBatches` 里的那批）
+ * @param ledger 台账快照，用来数「已完成」与「已出现」
+ * @param concurrency 实际并发上限（`effectiveConcurrency`）
+ */
+export function parityMissing(
+	planned: readonly string[],
+	pending: readonly string[],
+	ledger: readonly { sessionId: string; status?: string }[],
+	concurrency: number,
+): string[] {
+	const status = new Map(ledger.map((r) => [r.sessionId, r.status ?? "running"]));
+	const finished = planned.filter((id) => {
+		const s = status.get(id);
+		return s !== undefined && s !== "running";
+	}).length;
+	const startable = Math.min(planned.length, finished + Math.max(1, concurrency));
+	const queued = new Set(pending);
+	const out: string[] = [];
+	for (const id of planned.slice(0, startable)) {
+		if (queued.has(id) && !status.has(id) && !out.includes(id)) out.push(id);
+	}
+	return out;
+}
+
+/**
  * 状态栏看的「这条 run 现在什么样」—— 盘上与内存合成一条。
  *
  * **为什么不能直接优先读盘**：`syncRun` 是节流写的，盘上最多落后一个写盘间隔，
@@ -313,7 +360,7 @@ export function neverStartedSessionIds(planned: readonly string[], ledger: reado
 export function mergeRunView(onDisk: RunRecord | undefined, live: RunRecord | undefined): RunRecord | undefined {
 	if (!live) return onDisk;
 	if (!onDisk) return live;
-	return { ...onDisk, lastTool: live.lastTool, lastEventTs: live.lastEventTs };
+	return { ...onDisk, lastTool: live.lastTool, inflightCount: live.inflightCount, lastEventTs: live.lastEventTs };
 }
 
 export const runListeners = new Set<RunListener>();
@@ -345,8 +392,8 @@ export const IDLE_RELEASE_MS = 10 * 60_000;
 export const COLD_RELEASE_MS = 5 * 60_000;
 
 /** 占位还要不要为这条记录留着。见上面两个常量的注释。 */
-export function releaseBoundMs(r: { lastTool?: string; turns: number }): number {
-	if (r.lastTool) return ORPHAN_MAX_AGE_MS;
+export function releaseBoundMs(r: { lastTool?: string; inflightCount?: number; turns: number }): number {
+	if (toolBusyNow(r)) return ORPHAN_MAX_AGE_MS;
 	return r.turns > 0 ? IDLE_RELEASE_MS : COLD_RELEASE_MS;
 }
 
@@ -590,7 +637,8 @@ export function readRuns(): RunRecord[] {
 			// 触发且 2 秒节流 —— 一个跑十分钟的构建期间 `updatedAt` 是冻结的。按 90 分钟
 			// 判会把「还在干活的长任务」降级成 stale，而 `activeScopes()` 只收 running，
 			// 于是它的跨批占位凭空消失，别人就能撞进来。
-			const bound = parsed.lastTool ? ORPHAN_MAX_AGE_MS : STALE_RUNNING_MS;
+			// 与 `releaseBoundMs` 同源：并行时 `lastTool` 会被先结束的那个清空（D3a）。
+			const bound = toolBusyNow(parsed) ? ORPHAN_MAX_AGE_MS : STALE_RUNNING_MS;
 			if (parsed.status === "running" && Date.now() - parsed.updatedAt > bound) {
 				parsed.status = "failed";
 				// stopReason 是**分类 token**，不塞句子。想表达「它卡过」用 stuckAt

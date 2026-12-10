@@ -182,18 +182,18 @@ describe("watchStuck — 派活期间的监视器", () => {
 describe("toolInProgress — 「在跑」的唯一判据（卡死与续命共用）", () => {
 	test("没工具 → 不算在跑", async () => {
 		const { toolInProgress } = await import("../extensions/subagent/result.ts");
-		expect(toolInProgress(undefined, 0, 60_000)).toBe(false);
+		expect(toolInProgress(false, 0, 60_000)).toBe(false);
 	});
 
 	test("工具在预算内 → 算在跑；超预算 → 不算（一个工具花光整轮预算）", async () => {
 		const { toolInProgress } = await import("../extensions/subagent/result.ts");
-		expect(toolInProgress("bash", 59_000, 60_000)).toBe(true);
-		expect(toolInProgress("bash", 60_000, 60_000)).toBe(false);
+		expect(toolInProgress(true, 59_000, 60_000)).toBe(true);
+		expect(toolInProgress(true, 60_000, 60_000)).toBe(false);
 	});
 
 	test("没有预算可依（老台账）→ 退回旧行为，一直算在跑", async () => {
 		const { toolInProgress } = await import("../extensions/subagent/result.ts");
-		expect(toolInProgress("bash", 8 * 60 * 60_000, undefined)).toBe(true);
+		expect(toolInProgress(true, 8 * 60 * 60_000, undefined)).toBe(true);
 	});
 
 	test("撞顶那一刻两处不打架：超预算时卡死=true 且续命=grace（不能一边报卡一边续命）", async () => {
@@ -209,7 +209,7 @@ describe("toolInProgress — 「在跑」的唯一判据（卡死与续命共用
 			).stuck,
 		).toBe(true);
 		expect(
-			decideTimeoutAction({ busy: toolInProgress("bash", idle, ceiling), idleMs: idle, extensions: 0, maxExtensions: 3, idleJudge: 5 * 60_000 }),
+			decideTimeoutAction({ busy: toolInProgress(true, idle, ceiling), idleMs: idle, extensions: 0, maxExtensions: 3, idleJudge: 5 * 60_000 }),
 		).toBe("grace");
 	});
 });
@@ -364,5 +364,156 @@ describe("watchStuck — 回调抛错不能把进程带走", () => {
 		w.stop();
 		// 走到这里就说明没炸
 		expect(true).toBe(true);
+	});
+});
+
+/**
+ * D4：`sawStream` 参与 `hasProgress`。
+ *
+ * 原门控只认 turns / toolCalls —— 首轮收到过事件、但一轮没完成、也没调工具时永不判卡死，
+ * 要等超时才被杀（默认 25 分钟），期间状态栏一直「思考中」。
+ *
+ * **为什么不用 `heardEvent`**：它在 `touch()` 里无条件置位，而 `touch()` 由 `message_start`
+ * 调用 —— 非流式网关下 `message_start` 之后可能整段静默，会把长推理误报成卡死。
+ * `message_update` 只在 assistant 真的流式产出时触发，语义是「已经开始产出」。
+ */
+describe("hasProgress — sawStream 也算开始产出（D4）", () => {
+	const mk = (over: Record<string, unknown> = {}) =>
+		({
+			sessionId: "s", agent: "w", task: "t", cwd: "/tmp", status: "running",
+			turns: 0, toolCalls: 0, startedAt: 0, updatedAt: 0, attempts: 1, failures: 0,
+			idleWindowMs: 60_000, lastEventTs: 0,
+			...over,
+		}) as never;
+
+	test("0 轮 0 工具但流式输出过 → 静默超窗判卡住", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		expect(stuckInfo(mk({ sawStream: true, lastEventTs: 1_000 }), 1_000 + 61_000).stuck).toBe(true);
+	});
+
+	test("回归：sawStream 缺省（真冷启动）→ 仍不判", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		expect(stuckInfo(mk(), 10 * 60_000).stuck).toBe(false);
+	});
+
+	test("回归：sawStream=false 显式写入 → 也不判", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		expect(stuckInfo(mk({ sawStream: false }), 10 * 60_000).stuck).toBe(false);
+	});
+
+	test("sawStream 不能绕过「有工具在跑」的豁免", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		// 工具在预算内 → 不判卡（sawStream 不该覆盖这条）
+		const r = mk({ sawStream: true, lastTool: "bash", timeoutMs: 20 * 60_000, lastEventTs: 0 });
+		expect(stuckInfo(r, 5 * 60_000).stuck).toBe(false);
+	});
+});
+
+/**
+ * D3a：`inflightCount` 才是「此刻有没有工具在跑」的正确信号。
+ *
+ * 并行工具下事件序是 `start(A) start(B) end(A) end(B)`（宿主契约
+ * `extensions.md:792-796`），`end(A)` 会把 `lastTool` 无条件清空，而 B 还在跑。
+ * 三个后果：判卡误报 / 超时 busy 判错（少续命一轮）/ 写范围占位从 85 分钟缩到 10 分钟
+ *（B 还在写文件时占位被放行 → 两个任务写同一文件，静默无痕）。
+ *
+ * **不改 `lastTool` 语义**：它还兼着 footer 的「正在跑什么」，改了会打掉
+ * `render.ts:687` 的「lastEventTs 非空时就是该工具开始时刻」不变量（会印 `bash 0s`）。
+ */
+describe("toolBusyNow + toolInProgress — 并行工具下仍算在跑（D3a）", () => {
+	test("inflightCount > 0 → 忙；= 0 → 不忙", async () => {
+		const { toolBusyNow } = await import("../extensions/subagent/result.ts");
+		expect(toolBusyNow({ inflightCount: 1 })).toBe(true);
+		expect(toolBusyNow({ inflightCount: 0 })).toBe(false);
+	});
+
+	test("老台账没有 inflightCount → 回落 lastTool（向后兼容）", async () => {
+		const { toolBusyNow } = await import("../extensions/subagent/result.ts");
+		expect(toolBusyNow({ lastTool: "bash" })).toBe(true);
+		expect(toolBusyNow({})).toBe(false);
+	});
+
+	test("新记录以 inflightCount 为准，不被 lastTool 干扰", async () => {
+		const { toolBusyNow } = await import("../extensions/subagent/result.ts");
+		// lastTool 已被 end(A) 清空，但 B 还在跑
+		expect(toolBusyNow({ inflightCount: 1, lastTool: undefined })).toBe(true);
+		// 反过来：inflight 已归零但 lastTool 还留着（不该再算忙）
+		expect(toolBusyNow({ inflightCount: 0, lastTool: "bash" })).toBe(false);
+	});
+
+	test("toolInProgress 仍守住预算上限（改了入参形状不等于放开门）", async () => {
+		const { toolInProgress } = await import("../extensions/subagent/result.ts");
+		expect(toolInProgress(true, 59_000, 60_000)).toBe(true);
+		expect(toolInProgress(true, 60_000, 60_000)).toBe(false);
+		expect(toolInProgress(false, 0, 60_000)).toBe(false);
+		expect(toolInProgress(true, 8 * 60 * 60_000, undefined)).toBe(true);
+	});
+
+	test("接缝：并行 end(A) 后 stuckInfo 不判卡（回归原缺陷）", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		const r = {
+			sessionId: "s", agent: "w", task: "t", cwd: "/tmp", status: "running",
+			turns: 2, toolCalls: 3, startedAt: 0, updatedAt: 0, attempts: 1, failures: 0,
+			idleWindowMs: 60_000, lastEventTs: 0,
+			// 关键：end(A) 清空了 lastTool，但 B 还在跑
+			lastTool: undefined,
+			inflightCount: 1,
+			timeoutMs: 20 * 60_000,
+		} as never;
+		expect(stuckInfo(r, 10 * 60_000).stuck).toBe(false);
+	});
+
+	test("接缝：inflightCount 归零 + 静默超窗 → 判卡（不能因此漏报）", async () => {
+		const { stuckInfo } = await import("../extensions/subagent/stuck.ts");
+		const r = {
+			sessionId: "s", agent: "w", task: "t", cwd: "/tmp", status: "running",
+			turns: 2, toolCalls: 3, startedAt: 0, updatedAt: 0, attempts: 1, failures: 0,
+			idleWindowMs: 60_000, lastEventTs: 0,
+			lastTool: undefined,
+			inflightCount: 0,
+			timeoutMs: 20 * 60_000,
+		} as never;
+		expect(stuckInfo(r, 10 * 60_000).stuck).toBe(true);
+	});
+});
+
+describe("releaseBoundMs — 占位按 inflightCount 判忙闲（D3a ③）", () => {
+	test("B 还在跑（lastTool 已清）→ 用 85 分钟宽限，不是 10 分钟", async () => {
+		const { releaseBoundMs, ORPHAN_MAX_AGE_MS, IDLE_RELEASE_MS } = await import("../extensions/subagent/runs.ts");
+		expect(releaseBoundMs({ inflightCount: 1, turns: 2 })).toBe(ORPHAN_MAX_AGE_MS);
+		expect(releaseBoundMs({ inflightCount: 1, turns: 2 })).toBeGreaterThan(IDLE_RELEASE_MS);
+	});
+
+	test("老台账没有 inflightCount → 回落 lastTool", async () => {
+		const { releaseBoundMs, ORPHAN_MAX_AGE_MS, IDLE_RELEASE_MS } = await import("../extensions/subagent/runs.ts");
+		expect(releaseBoundMs({ lastTool: "bash", turns: 2 })).toBe(ORPHAN_MAX_AGE_MS);
+		expect(releaseBoundMs({ turns: 2 })).toBe(IDLE_RELEASE_MS);
+	});
+
+	test("没跑过活 → 5 分钟（冷启动档不变）", async () => {
+		const { releaseBoundMs, COLD_RELEASE_MS } = await import("../extensions/subagent/runs.ts");
+		expect(releaseBoundMs({ inflightCount: 0, turns: 0 })).toBe(COLD_RELEASE_MS);
+	});
+});
+
+describe("bumpInflight — 计数必须能回到 0（D3a 的配套）", () => {
+	test("起一个 → 1，结束一个 → 0", async () => {
+		const { bumpInflight } = await import("../extensions/subagent/result.ts");
+		expect(bumpInflight(undefined, 1)).toBe(1);
+		expect(bumpInflight(1, -1)).toBe(0);
+	});
+
+	test("并行两个：end(A) 后仍为 1（B 还在跑）", async () => {
+		const { bumpInflight } = await import("../extensions/subagent/result.ts");
+		let n = bumpInflight(bumpInflight(undefined, 1), 1);
+		expect(n).toBe(2);
+		n = bumpInflight(n, -1);
+		expect(n).toBe(1);
+	});
+
+	test("不回声减成负数（事件丢失时不能把计数打成负）", async () => {
+		const { bumpInflight } = await import("../extensions/subagent/result.ts");
+		expect(bumpInflight(0, -1)).toBe(0);
+		expect(bumpInflight(undefined, -1)).toBe(0);
 	});
 });

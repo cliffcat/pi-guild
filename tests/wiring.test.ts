@@ -330,11 +330,31 @@ describe("变异汇总行的口径", () => {
 	});
 });
 
+describe("D6/D7 的接线细节（评审抓到的两个 Major）", () => {
+	test("stdout 溢出时先处理完整行再判溢出（否则同块里的 message_end / tool_execution_end 被丢）", () => {
+		const at = indexSrc.indexOf("const chunk = appendLineCapped(");
+		expect(at).toBeGreaterThan(0);
+		const body = indexSrc.slice(at, indexSrc.indexOf("stderrDecoder", at));
+		// for 循环必须出现在 if (chunk.overflowed) 之前
+		expect(body.indexOf("for (const line of chunk.lines)")).toBeLessThan(body.indexOf("if (chunk.overflowed"));
+	});
+
+	test("sawStream 从 false→true 那一下必须 touch(true)（2 秒节流窗内否则丢）", () => {
+		const at = indexSrc.indexOf('case "message_update":');
+		const body = indexSrc.slice(at, at + 600);
+		expect(body).toContain("if (!sawStream)");
+		expect(body).toContain("touch(true)");
+	});
+});
+
 describe("僵尸占位与误关窗口", () => {
 	test("占位释放与状态降级是两个时限（用一个数会两头不对）", () => {
 		expect(runsSrc.split("releaseBoundMs(r)").length - 1).toBe(1);
-		// 状态降级仍走保守的长时限（占位短、显示长，两处不能合并）
-		expect(runsSrc).toContain("const bound = parsed.lastTool ? ORPHAN_MAX_AGE_MS : STALE_RUNNING_MS;");
+		// 状态降级仍走保守的长时限（占位三档 / 显示两档，两处不能合并）
+		expect(runsSrc).toContain("const bound = toolBusyNow(parsed) ? ORPHAN_MAX_AGE_MS : STALE_RUNNING_MS;");
+		// 占位侧仍是三档：宽（工具在跑）/ 中（有产出没工具）/ 短（冷启动）
+		expect(runsSrc).toContain("if (toolBusyNow(r)) return ORPHAN_MAX_AGE_MS;");
+		expect(runsSrc).toContain("return r.turns > 0 ? IDLE_RELEASE_MS : COLD_RELEASE_MS;");
 	});
 
 	test("session_shutdown 先把在跑的写成 shutdown，再杀进程", () => {
@@ -578,9 +598,9 @@ describe("台账 agent 口径：规范 key（team/name）", () => {
 		// persistRun 的台账 + writeStoredOutput 的 .out.json。只断言 toContain 时，
 		// 变异只改第一处仍然绿（同 wiring 早退档位那条的教训）。
 		// **精确计数**（不是 >=）：`>=` 会让「把某一处改回 agentName」仍然通过 ——
-		// M161（persistRun 回退）就是这么存活的。14 = 内层 14 处，另 2 处在后台崩溃
-		// 补写（execute 层，独立解析）；新增落盘出口必须在这里一并加数。
-		expect(flatIndex.match(/agent: canonicalName,/g)?.length ?? 0).toBe(16);
+		// M161（persistRun 回退）就是这么存活的。17 = 内层 15 处（含 stdout 行缓冲溢出那条），
+		// 另 2 处在后台崩溃补写（execute 层，独立解析）；新增落盘出口必须在这里一并加数。
+		expect(flatIndex.match(/agent: canonicalName,/g)?.length ?? 0).toBe(17);
 	});
 
 	test("agentName 只允许出现在既定白名单位置", () => {

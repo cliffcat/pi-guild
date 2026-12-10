@@ -63,7 +63,7 @@ import {
 	formatElapsed,
 	liveRuns,
 	mergeRunView,
-	neverStartedSessionIds,
+	parityMissing,
 	loadRun,
 	MAX_TIMEOUT_MS,
 	PROMPT_TEMP_PREFIX,
@@ -131,6 +131,15 @@ import {
 	type SingleResult,
 	type SubagentDetails,
 	type UsageStats,
+	appendCapped,
+	appendHead,
+	bumpInflight,
+	toolBusyNow,
+	appendLineCapped,
+	pushMessageCapped,
+	MESSAGES_CAP,
+	STDERR_CAP,
+	STDOUT_LINE_CAP,
 } from "./result.ts";
 
 /**
@@ -177,6 +186,29 @@ function effectiveConcurrency(requested: number | undefined): number {
 export function queuedSlotsNote(count: number, concurrency: number): string {
 	if (count <= concurrency) return "";
 	return `（并发上限 ${concurrency}，其余 ${count - concurrency} 个排队等槽 —— 它们会依次起来，不会失败）`;
+}
+
+/**
+ * 后台派的额度说明。**与前台不同**：后台这一档的容量是 `MAX_CHILDREN - 1`
+ * （给前台留一格），而 `concurrency` 只管「同时起几个」。两个数要分开说清：
+ * 超并发 = 排队（不会失败），超后台额度 = **直接被拒**。
+ *
+ * 实测误判来源：派 4 个后台 + concurrency 4，旧文案返回空串、回执说「已派出 4 个」，
+ * 实际第 4 个在 acquire 就被拒 —— 主 agent 以为 4 个都在跑。
+ */
+export function backgroundSlotsNote(count: number, concurrency: number, backgroundCap: number): string {
+	const willReject = Math.max(0, count - backgroundCap);
+	const willQueue = Math.max(0, count - Math.min(concurrency, backgroundCap));
+	if (willReject > 0) {
+		return (
+			`（后台并发上限 ${backgroundCap}（总数里给前台留 1 格），` +
+			`本次有 ${willReject} 个会被拒 —— 它们不会排队，减少后台任务数或改前台派）`
+		);
+	}
+	if (willQueue > 0) {
+		return `（并发上限 ${Math.min(concurrency, backgroundCap)}，其余 ${willQueue} 个排队等槽 —— 会依次起来，不会失败）`;
+	}
+	return "";
 }
 const MAX_CONCURRENCY_LIMIT = 4;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
@@ -957,8 +989,11 @@ async function runSingleAgentOnce(
 	// （用户临时加人的场景，见 overflow.ts 文件头）。只对 children-limit 这一条闸
 	// 放行 —— 其余四道（cwd / unknown-agent / writeScope / readOnly+MAX_DEPTH）
 	// 性质完全不同，放行等于制造真事故。
+	// D5：后台单独一档上限（max-1），永远给前台留一格。kind **在这里定死**，
+	// 释放时用同一个 —— 被抢占的前台批次仍算前台（「始终是同一批次的任务」）。
+	const slotKind: "foreground" | "background" = opts?.background ? "background" : "foreground";
 	let usedOverflow = false;
-	if (!childSlots.acquire()) {
+	if (!childSlots.acquire(slotKind)) {
 		const limit = overflowLimit();
 		if (
 			shouldOverflow({
@@ -967,6 +1002,7 @@ async function runSingleAgentOnce(
 				preemptedBatches: preemptedBatches.size,
 				overflowUsed,
 				limit,
+				kind: slotKind,
 			})
 		) {
 			usedOverflow = true;
@@ -982,8 +1018,14 @@ async function runSingleAgentOnce(
 				}),
 			);
 		} else {
-			const reason =
-				preemptedBatches.size > 0
+			// 后台额度（max-1）与总上限是两个数：说错会让主 agent 以为「减到 3 个就能派」，
+			// 实际是「后台这档满，前台还空着」。文案必须点明是哪一档。
+			const bgCap = Math.max(0, MAX_CHILDREN - 1);
+			const backgroundFull = slotKind === "background" && childSlots.backgroundSize >= bgCap;
+			const reason = backgroundFull
+				? `后台子进程已达上限 ${bgCap}（总数 ${MAX_CHILDREN} 里给前台留 1 格）。` +
+					"等一个后台任务回来，或改用前台派活 —— 前台槽位仍然可用。"
+				: preemptedBatches.size > 0
 					? overflowExhaustedReason({ maxChildren: MAX_CHILDREN, limit, preemptedBatches: preemptedBatches.size })
 					: `本轮子进程已达上限 ${MAX_CHILDREN}（PI_SUBAGENT_MAX_CHILDREN）。请减少并发，或改串行重派。`;
 			// 台账也写一行：否则 subagent_status 里根本没有这次失败，用户只看到「什么都没发生」
@@ -1141,6 +1183,14 @@ async function runSingleAgentOnce(
 	 *  （跨批占位闸 / 双写者闸拿它算 idle），续跑必须写本次时刻，否则一启动就看起来
 	 *  已经死了几小时。它也不进 syncRun 的存活口径，只给 footer 分「启动中 / 思考中」。 */
 	let heardEvent = false;
+	/** 收到过 assistant 流式输出（D4）。与 heardEvent 分开：后者在 `touch()` 里无条件置位，
+	 *  而 `message_start` 也调 `touch()` —— 那对「已经真的产出内容」无信息。 */
+	let sawStream = false;
+	/**
+	 * stderr 的**头部** 300 字。`appendCapped` 只保尾（与落盘同向），
+	 * 但启动失败的诊断要看第一行（真正的原因在开头）。只留这一份小副本。
+	 */
+	let stderrHead = "";
 	/** spawn 那一刻记下的 pid/pgid（刀 0：kill 按 sessionId 精准定位）。
 	 *  立刻 force syncRun 落盘 —— Ctrl-C 打断时台账里已有，不等进程结束。 */
 	let procPid: number | undefined;
@@ -1222,6 +1272,10 @@ async function runSingleAgentOnce(
 			// 十几分钟不发 message_end，只看那两个点会把「闷头在想」当卡死。
 			lastEventTs: currentResult.lastActivityAt ?? startedAt,
 			heardEvent,
+			// D4：卡死判据读它（`stuckInfo` 从盘上拿）。`syncRun` 会写 running 快照，
+			// 终态写也带着它 —— 但落盘后没人再改，所以不需要进 `mergeRunView`。
+			sawStream,
+			inflightCount: currentResult.inflightCount,
 			idleWindowMs: idleWindow,
 			// token 用量进台账（A3）：`.out.json` 24h 就 prune，「按天/项目/角色聚合
 			// 每个子 agent 烧了多少」这个最基本的排查 24h 后就没数据了。在 syncRun
@@ -1373,6 +1427,8 @@ async function runSingleAgentOnce(
 
 			/** 非 JSON 行的记录配额（每子进程 3 条）。 */
 			let parseFailures = 0;
+			/** 行缓冲溢出的记录配额（与 parseFailures 分开，别互相挤）。 */
+			let overflowNotices = 0;
 
 			const processLine = (line: string) => {
 				if (!line.trim()) return;
@@ -1396,11 +1452,26 @@ async function runSingleAgentOnce(
 
 				switch (event.type) {
 					case "message_start":
-					case "message_update":
 						touch();
+						return;
+					case "message_update":
+						// D4：只有**真的流式产出**才算「已开始干活」。卡死判据用它把
+						// 「真冷启动」（一个字还没出）与「开始了又静默」分开。
+						//
+						// **false→true 这一下必须 force**：`syncRun` 在 2 秒节流窗内直接 return
+						// 且不补写，而 `mergeRunView` 有意不合并它 —— 流式不到 2 秒就挂的 run
+						// 会让读盘侧（footer / 另一个 pi 进程）看到 `sawStream` 未置位。
+						if (!sawStream) {
+							sawStream = true;
+							touch(true);
+						} else {
+							touch();
+						}
 						return;
 					case "tool_execution_start": {
 						currentResult.toolCalls = (currentResult.toolCalls ?? 0) + 1;
+						// D3a：并行工具下 `lastTool` 会被先结束的那个清空，忙闲得看计数。
+						currentResult.inflightCount = bumpInflight(currentResult.inflightCount, 1);
 						const name = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof name === "string" && name) currentResult.lastTool = name;
 						// force：工具名字刚变，界面要立刻看到「在跑什么」（否则静默期内永远是空）
@@ -1417,6 +1488,9 @@ async function runSingleAgentOnce(
 						// 拿它反推会把「从未跑完的 B」记成最后完成的那个。
 						const doneName = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof doneName === "string" && doneName) currentResult.lastToolDone = doneName;
+						currentResult.inflightCount = bumpInflight(currentResult.inflightCount, -1);
+						// **lastTool 仍然清**（footer 的「正在跑什么」用它）：并行时另一个工具还在跑，
+						// 此时 footer 会短暂显示「思考中」—— 那是 D3b（显示层），与本条（判据层）分开。
 						currentResult.lastTool = undefined;
 						// force 同上：清空这一下也得立刻落到界面上
 						touch(true);
@@ -1426,7 +1500,8 @@ async function runSingleAgentOnce(
 
 				if (event.type === "message_end" && event.message) {
 					const msg = event.message as Message;
-					currentResult.messages.push(msg);
+					// 条数上限：消费方全是从末尾找（getFinalOutput / 倒序找 assistant），只留尾。
+					pushMessageCapped(currentResult.messages, msg, MESSAGES_CAP);
 					touch();
 
 					if (msg.role === "assistant") {
@@ -1448,7 +1523,7 @@ async function runSingleAgentOnce(
 				}
 
 				if (event.type === "tool_result_end" && event.message) {
-					currentResult.messages.push(event.message as Message);
+					pushMessageCapped(currentResult.messages, event.message as Message, MESSAGES_CAP);
 					touch();
 					emitUpdate();
 				}
@@ -1460,14 +1535,31 @@ async function runSingleAgentOnce(
 			// 的默认输出语言，这条路径每天都在走）。
 			const stdoutDecoder = new StringDecoder("utf8");
 			proc.stdout.on("data", (data: Buffer) => {
-				buffer += stdoutDecoder.write(data);
-				const lines = buffer.split("\n");
-				buffer = lines.pop() || "";
-				for (const line of lines) processLine(line);
+				// 行缓冲也有上限：不带换行的长块（二进制 / 超长单行）会让 buffer 无限涨，
+				// 而且没有任何落盘出口能看出来。超限就丢掉这块并记一条。
+				const chunk = appendLineCapped(buffer, stdoutDecoder.write(data), STDOUT_LINE_CAP);
+				buffer = chunk.buffer;
+				// **先处理完整行再判溢出**：同一块里超长半行之前可能夹着正常事件
+				//（`tool_execution_end` / `message_end`），直接 return 会把它们静默丢掉。
+				for (const line of chunk.lines) processLine(line);
+				if (chunk.overflowed && overflowNotices < 3) {
+					overflowNotices++;
+					// 独立计数器：与「非 JSON 行」共用 `parseFailures` 会让两类问题互相挤掉配额。
+					logMechanismError("stdout-parse", new Error(`单行超过 ${STDOUT_LINE_CAP} 字节，已丢弃`), {
+						sessionId,
+						agent: canonicalName,
+					});
+				}
 			});
 
+			// stderr 也必须用 StringDecoder：`data.toString()` 按各自 chunk 独立解码，
+			// 一个中文字（3 字节）落在 64KB pipe 边界会被切成两半 → U+FFFD。
+			// stdout 早就有这层（上面），stderr 漏了很久 —— 中文报错正是跟着 stderr 来的。
+			const stderrDecoder = new StringDecoder("utf8");
 			proc.stderr.on("data", (data) => {
-				currentResult.stderr += stripSessionNoise(data.toString());
+				const chunk = stripSessionNoise(stderrDecoder.write(data));
+				stderrHead = appendHead(stderrHead, chunk, 300);
+				currentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);
 				touch();
 			});
 
@@ -1525,7 +1617,7 @@ async function runSingleAgentOnce(
 					// 分开算会出现「状态栏说卡了、超时体系说还在忙、继续续命」—— 同一个
 					// run 两个相反结论，而且续命一直续到孤儿上限。
 					const action = decideTimeoutAction({
-						busy: toolInProgress(currentResult.lastTool, idleMs, timeoutMs),
+						busy: toolInProgress(toolBusyNow(currentResult), idleMs, timeoutMs),
 						idleMs,
 						extensions: timeoutExtensions,
 						maxExtensions: MAX_TIMEOUT_EXTENSIONS,
@@ -1569,10 +1661,11 @@ async function runSingleAgentOnce(
 				windowMs: idleWindow,
 				state: () => ({
 					lastTool: currentResult.lastTool,
+					inflightCount: currentResult.inflightCount,
 					lastEventTs: currentResult.lastActivityAt ?? startedAt,
 					// 冷启动（进程 spawn + 首个响应）实测 3–10 秒；一轮都没完成就报「卡住」
 					// 是纯误报，会把这条告警训练成没人看（2026-10-26 真机撞到）
-					hasProgress: currentResult.usage.turns > 0 || (currentResult.toolCalls ?? 0) > 0,
+					hasProgress: currentResult.usage.turns > 0 || (currentResult.toolCalls ?? 0) > 0 || sawStream,
 					// 「有工具在跑」不能永真：一个永不返回的工具（卡在 poll / 等 stdin）
 					// 会让 lastTool 永久非空，告警永不触发（2026-11-12 挂死 82 分钟实测）。
 					toolCeilingMs: timeoutMs,
@@ -1647,7 +1740,8 @@ async function runSingleAgentOnce(
 		//
 		// 判据用 turns === 0：一个 assistant 轮次都没完成，不可能是任务本身的问题。
 		if (outcome.status === "failed" && currentResult.usage.turns === 0 && currentResult.stderr.trim()) {
-			logMechanismError("child-startup", new Error(currentResult.stderr.trim().slice(0, 300)), {
+			// 用头部副本：内存里那份只保尾部 4000（与落盘同向），启动失败的真因在第一行。
+			logMechanismError("child-startup", new Error(stderrHead.trim() || currentResult.stderr.trim().slice(0, 300)), {
 				sessionId,
 				agent: canonicalName,
 				task,
@@ -1799,7 +1893,7 @@ async function runSingleAgentOnce(
 					}),
 				);
 			}
-		} else childSlots.release();
+		} else childSlots.release(slotKind);
 		// 走到这里但终态没落盘 = 中间抛了（写临时 prompt 失败 / fs 抖动 / 事件处理器抛）。
 		// 不补的话台账永远停在 running，collect 一直答「还没完成」，要等 STALE_RUNNING_MS
 		// STALE_RUNNING_MS 才降级 —— 那时已经没人记得发生了什么。
@@ -3162,6 +3256,7 @@ function capacityReading(): Parameters<typeof capacityText>[0] {
 		running,
 		slotsUsed: childSlots.size,
 		maxChildren: MAX_CHILDREN,
+		backgroundSlots: childSlots.backgroundSize > 0 ? childSlots.backgroundSize : undefined,
 		overflowUsed,
 		overflowLimit: overflowLimit(),
 		preemptedBatches: preemptedBatches.size,
@@ -3744,7 +3839,15 @@ async function startBackgroundInvocation({
 		try {
 			const left = backgroundBatches.get(batchId);
 			if (!left || left.size === 0) return;
-			for (const id of neverStartedSessionIds([...left], readRuns())) {
+			// 只报「该起来却没起来」的：并发池按序启动，还在排队等槽的成员台账里当然没有，
+			// 把它们的报成「从未启动」与回执里「排队不会失败」直接矛盾（派 8 个、并发 2 必踩）。
+			const missing = parityMissing(
+				sessionIds,
+				[...left],
+				readRuns(),
+				effectiveConcurrency(params.concurrency),
+			);
+			for (const id of missing) {
 				const i = sessionIds.indexOf(id);
 				const item = items[i];
 				// 走到这里说明这条 run 从头到尾没在台账出现 —— `.out.json` 也不会有。
@@ -3880,7 +3983,7 @@ async function startBackgroundInvocation({
 					// 说清「派了几个」与「现在能跑几个」是两个数 —— 实测有主 agent 派 5 个，
 					// 第 5 个排队等了 90 秒，它以为是失败。这里当场给出并发上限与等槽数量，
 					// 它就不用靠猜。
-					`${dupNote}已后台派出 ${items.length} 个任务${queuedSlotsNote(items.length, effectiveConcurrency(params.concurrency))}，不等它们跑完。`,
+					`${dupNote}已后台派出 ${items.length} 个任务${backgroundSlotsNote(items.length, effectiveConcurrency(params.concurrency), Math.max(0, MAX_CHILDREN - 1))}，不等它们跑完。`,
 					"结果完成时会自动推回；先结束这一轮，不要在这里下最终结论。",
 					...items.map((t, i) => `- ${t.agent} → ${sessionIds[i]}`),
 					"",
@@ -4281,7 +4384,7 @@ export default function (pi: ExtensionAPI) {
 			"Parallel with more than one task runs in the background by default in interactive sessions — the dispatch result gives you session IDs immediately; results are pushed back automatically. Single tasks and non-interactive runs (pi -p, bridges) stay synchronous. The dispatch result text always states which mode you got — trust it, not the parameter defaults.",
 			// 主 agent 会按「一批几个」盲目派 —— 它不知道任务数上限与同时进程数是两个数。
 			// 实测（2026-12-09）：派 5 个，第 5 个排队等了 90 秒才起来，看着像失败。
-			`Capacity: up to ${MAX_PARALLEL_TASKS} tasks per batch, but only ${MAX_CHILDREN} subagent processes run at once — tasks beyond that are queued and start as slots free up (they do NOT fail; a 5-task batch with ${MAX_CHILDREN} slots starts 4 and waits for the first to finish). Pass concurrency to cap simultaneous starts (default 2, max ${MAX_CHILDREN}). Call subagent_status for a live capacity reading (slots used / load / free memory) before deciding to add more.`,
+			`Capacity: up to ${MAX_PARALLEL_TASKS} tasks per batch, but only ${MAX_CHILDREN} subagent processes run at once — tasks beyond that are queued and start as slots free up (they do NOT fail; a 5-task batch with ${MAX_CHILDREN} slots starts 4 and waits for the first to finish). Background runs share a smaller cap of ${Math.max(0, MAX_CHILDREN - 1)} (one slot is always reserved for foreground), so dispatching ${MAX_CHILDREN} background tasks will reject the last one — that is the background cap, not the total; a foreground dispatch still works. Pass concurrency to cap simultaneous starts (default 2, max ${MAX_CHILDREN}). Call subagent_status for a live capacity reading (slots used / load / free memory) before deciding to add more.`,
 			"Subagents have a wall-clock limit (20 min default) and a 5 min grace period. A run that is still making progress (tools executing or recent events) is auto-extended up to 3 more rounds, so long tasks usually finish on their own — pass timeoutMs to change the base limit. Always state a time budget plus 'wrap up and report what you confirmed' in the task text so a run that does hit the limit still produces a conclusion.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
@@ -4971,7 +5074,7 @@ renderResult: renderSubagentResult,
 			// 第一版用「2 分钟没写盘」，但 `syncRun` 由事件驱动 —— 8 分钟的构建、
 			// 卡死本身，都是「updatedAt 冻结但进程活着」。而卡死的场景恰恰是原始
 			// 触发路径（卡死 → 告警 → 告警叫你 continue）→ 闸放行 → 双写者。
-			// 更糟的是两个闸说了相反的话：占位闸按 lastTool 保护 85 分钟，这里 2 分钟就放行。
+			// 更糟的是两个闸说了相反的话：占位闸按 `releaseBoundMs` 保护到 `ORPHAN_MAX_AGE_MS`（工具在跑时 490 分钟），这里 2 分钟就放行。
 			const priorRun = loadRun(params.sessionId);
 			if (priorRun?.status === "running") {
 				const bound = releaseBoundMs(priorRun);
@@ -5173,7 +5276,7 @@ renderResult: renderSubagentResult,
 		//
 		// 反过来的话：子进程被 SIGTERM 杀掉，父进程随后可能没有机会跑 `finally`
 		//（shutdown 之后 pi 很快就退），台账停在 `running` —— 那条记录同时是
-		// 「别人眼里 85 分钟的僵尸占位」和「用户眼里还在跑的任务」，两头都是错的。
+		// 「别人眼里 `ORPHAN_MAX_AGE_MS`（工具在跑时 490 分钟）的僵尸占位」和「用户眼里还在跑的任务」，两头都是错的。
 		//
 		// `stopReason` 用 `shutdown` 而不是 `exitCode:143`：那个数字对用户没有信息量，
 		// 而 `shutdown` 直接说明「窗口关了，不是任务本身失败」——并且它仍然可以

@@ -50,6 +50,8 @@ export interface OverflowInput {
 	overflowUsed: number;
 	/** 溢出上限（`overflowLimit()`） */
 	limit: number;
+	/** 这一刀派活的槽类型。后台永远不借溢出槽（D5：保留位不能被后台吃光）。 */
+	kind?: "foreground" | "background";
 }
 
 /**
@@ -63,6 +65,9 @@ export function shouldOverflow(i: OverflowInput): boolean {
 	// ⚠ 不需要单独判 `limit <= 0`：`overflowUsed` 恒 >= 0（归还处有 Math.max），
 	// 所以 `overflowUsed < 0` 永远 false。多写一行反而是没人能打死的死代码。
 	if (i.slotsUsed < i.maxChildren) return false;
+	// 后台**永远不借溢出槽**（D5）：3 后台 + 1 前台时 `slotsUsed === maxChildren` 成立，
+	// 后台一借就把「留给前台的那一格」吐出去，锁死又回来了。
+	if (i.kind === "background") return false;
 	if (i.preemptedBatches <= 0) return false;
 	return i.overflowUsed < i.limit;
 }
@@ -94,6 +99,8 @@ export interface CapacityReading {
 	/** 常驻槽占用 / 上限 */
 	slotsUsed: number;
 	maxChildren: number;
+	/** 其中的后台数。与上限 `maxChildren - 1` 一起印 —— 不印的话「为什么第 4 个后台被拒」无从解释。 */
+	backgroundSlots?: number;
 	/** 已用溢出槽 / 上限 */
 	overflowUsed: number;
 	overflowLimit: number;
@@ -124,6 +131,9 @@ export const PROC_MEM_PEAK_MB = 635;
 export function capacityText(c: CapacityReading, platform: NodeJS.Platform = process.platform): string {
 	const slotLine =
 		`本轮 ${c.running} 个在跑（常驻 ${c.slotsUsed}/${c.maxChildren}` +
+		(c.backgroundSlots !== undefined && c.backgroundSlots > 0
+			? `（后台 ${c.backgroundSlots}/${Math.max(0, c.maxChildren - 1)}）`
+			: "") +
 		(c.overflowUsed > 0 || c.overflowLimit > 0
 			? `，溢出 ${c.overflowUsed}/${c.overflowLimit}`
 			: "") +
