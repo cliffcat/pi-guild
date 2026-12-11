@@ -114,7 +114,7 @@ import {
 import { appendFeed, makeFeedEntry } from "./feed.ts";
 import { batchScopeGate, collectScopedTasks, crossBatchGate, scopeList } from "./scope.ts";
 import { STUCK_CUSTOM_TYPE, stuckEntryLines, stuckInfo, stuckNoticeText, watchStuck, type StuckNotice } from "./stuck.ts";
-import { type AgentConfig, type BaselineEntry, type ConfigIssue, agentFixSuggestion, agentKey, buildChildArgs, type AgentScope, ChildSlots, childEnv, childExcludeTools, currentOrigin, discoverAgents, hiddenAgentNote, hiddenTeamsNote, normalizeBaseline, resolveAgent, resolveChildTools, resolveModelThinking, resolvePiInvocation, roleModelsMode, shouldRegisterTools, splitResumeInputs, stripDynamicProvider, truncateDetailArg, unknownAgentReasons, validModelSpec, validThinkingLevel, envReadOnly } from "./agents.ts";
+import { type AgentConfig, type AgentIndex, type BaselineEntry, type ConfigIssue, agentFixSuggestion, agentKey, buildChildArgs, type AgentScope, ChildSlots, childEnv, childExcludeTools, currentOrigin, discoverAgents, hiddenAgentNote, hiddenTeamsNote, normalizeBaseline, resolveAgent, resolveChildTools, resolveModelThinking, resolvePiInvocation, roleModelsMode, shouldRegisterTools, splitResumeInputs, stripDynamicProvider, truncateDetailArg, unknownAgentReasons, validModelSpec, validThinkingLevel, envReadOnly } from "./agents.ts";
 import {
 	budgetNote,
 	decideTimeoutAction,
