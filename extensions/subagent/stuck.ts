@@ -177,7 +177,7 @@ export interface StuckNotice {
 	toolCalls: number;
 	lastToolDone?: string;
 	/**
-	 * 检出时**还挂着**的那个工具（`lastTool`）。
+	 * 检出时**还挂着**的那个工具（`runningToolOf`：并行时 `lastTool` 已被先结束的清掉，取显示层那一份）。
 	 * 不能用 `lastToolDone` 代替：它是最后**跑完**的工具，卡死的场景下指向的是上一件事。
 	 */
 	stuckTool?: string;
@@ -256,7 +256,7 @@ export function stuckNoticeText(n: StuckNotice, formatElapsed: (ms: number) => s
 	return [
 		`⚠ 子任务疑似卡住${at}：${oneLine(n.agent)} 已经 ${formatElapsed(n.idleMs)} 没有任何输出（${tools}${n.stuckTool ? `，卡在 ${oneLine(n.stuckTool)} 里` : n.lastToolDone ? `，最后一个工具 ${oneLine(n.lastToolDone)}` : ""}）。`,
 		// **两种卡死态的可行动作不同**：工具还挂着时 `subagent_continue` 与重派都会被双写者闸
-		// 拒（`releaseBoundMs` 见 `lastTool` 非空就保护到孤儿上限） —— 推荐一个必被拒的动作
+		// 拒（`releaseBoundMs` 见有工具在跑就保护到孤儿上限） —— 推荐一个必被拒的动作
 		// 比不推荐更差。工具已经不在跑（模型卡住）时 continue 才是真出口。
 		n.stuckTool
 			? "**没有杀它**：上下文还在，但那个工具仍占着这条会话 —— 现在 `subagent_continue` 和重派都会被双写者闸拒。先 `subagent_status` 看明细，等它超时收尾再续。"

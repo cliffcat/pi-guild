@@ -232,6 +232,12 @@ export interface SingleResult {
 	 * 老台账没有这个字段 → 回落 `lastTool`（见 `toolBusyNow`）。
 	 */
 	inflightCount?: number;
+	/**
+	 * D3b：此刻在跑的每个工具（按 `toolCallId` 建键）。**只给显示用** —— footer 焦点段与
+	 * status 详情行靠它在 `end(A)` 后继续印「B 名 + B 自己的已跑时长」。
+	 * 忙闲 / 判卡 / 占位释放**不许读它**，那些只认 `inflightCount` 与 `lastEventTs`。
+	 */
+	inflightTools?: InflightTool[];
 }
 
 /**
@@ -277,11 +283,11 @@ export interface SubagentDetails {
  * 此刻有没有工具在跑。
  *
  * **为什么需要它而不是直接看 `lastTool`**：并行工具下宿主事件序是
- * `start(A) start(B) end(A) end(B)`（`extensions.md:792-796`），`end(A)` 会把
+ * `start(A) start(B) end(A) end(B)`（`extensions.md:792-796`；实测是**完成序**，谁先完成谁先 end，见 D3b），`end(A)` 会把
  * `lastTool` 无条件清空 —— 而 B 还在跑。三个后果：判卡误报、超时 `busy` 判错
  *（少续命一轮）、写范围占位从 85 分钟缩到 10 分钟（B 还在写文件时放行 → 真撞车）。
  *
- * **不改 `lastTool` 语义**：它还兼着 footer 的「正在跑什么」，改了会打掉
+ * **不改 `lastTool` 语义**：它还兼着老台账 footer 的回落与 `lastToolDone` 的终态折叠，改了会打掉
  * `render.ts` 的「`lastEventTs` 非空时就是该工具开始时刻」不变量（会印 `bash 0s`）。
  * `inflightCount` 是新增的**并行正确**信号，老台账没有就回落 `lastTool`。
  */
@@ -294,6 +300,66 @@ export function bumpInflight(prev: number | undefined, delta: 1 | -1): number {
 
 export function toolBusyNow(r: { inflightCount?: number; lastTool?: string }): boolean {
 	return r.inflightCount !== undefined ? r.inflightCount > 0 : Boolean(r.lastTool);
+}
+
+/** 一个在跑的工具。`id` 是事件的 `toolCallId` —— 同名并行（两个 bash）只有它分得开。 */
+export interface InflightTool {
+	id: string;
+	name: string;
+	startedAt: number;
+}
+
+/**
+ * D3b：工具开始时登记。**不可原地 push**：`liveRuns` 里的快照与 `currentResult` 共用同一个
+ * 数组引用，原地改会把「上一份快照」一起改掉。同 id 重复 start 只留最后一份。
+ */
+export function addInflight(prev: readonly InflightTool[] | undefined, id: string, name: string, at: number): InflightTool[] {
+	return [...(prev ?? []).filter((t) => t.id !== id), { id, name, startedAt: at }];
+}
+
+/** D3b：工具结束时按 id 移除；空了归一成 `undefined`（与老台账同形）。 */
+export function dropInflight(prev: readonly InflightTool[] | undefined, id: string): InflightTool[] | undefined {
+	const rest = (prev ?? []).filter((t) => t.id !== id);
+	return rest.length ? rest : undefined;
+}
+
+/** 事件里的工具名（三种写法，与 index.ts 取 `lastTool` 同口径）。 */
+function toolNameOf(event: any): string | undefined {
+	const n = event?.toolName ?? event?.name ?? event?.tool?.name;
+	return typeof n === "string" && n ? n : undefined;
+}
+
+/**
+ * D3b：`tool_execution_start` 对 `inflightTools` 的**全部**处理，调用点只剩一行赋值。
+ *
+ * 守卫（缺 id / 缺名不登记）放这里而不是调用点：放在调用点时 `if (false)` 这类变异
+ * 全量 1000 pass 照样活（事后审查 qa-lead 实测）—— 源码子串断言只认表达式还在不在。
+ */
+export function inflightOnStart(prev: readonly InflightTool[] | undefined, event: any, at: number): InflightTool[] | undefined {
+	const id = event?.toolCallId;
+	const name = toolNameOf(event);
+	if (typeof id !== "string" || !id || !name) return prev ? [...prev] : undefined;
+	return addInflight(prev, id, name, at);
+}
+
+/**
+ * D3b：`tool_execution_end` 的全部处理。`countAfter` 是 `bumpInflight` **之后**的计数：
+ * 归零就整个清（兜住 id 对不上留下的残留）。缺 id 时按名字删最早的那个 —— pi 实测三种
+ * 事件都带 `toolCallId`，这是防御：同名并行时可能删错，但比让已结束的工具一直霸占显示强。
+ */
+export function inflightOnEnd(prev: readonly InflightTool[] | undefined, event: any, countAfter: number | undefined): InflightTool[] | undefined {
+	if (countAfter === 0) return undefined;
+	const id = event?.toolCallId;
+	if (typeof id === "string" && id) return dropInflight(prev, id);
+	const name = toolNameOf(event);
+	if (!prev?.length) return undefined;
+	let idx = -1;
+	for (let i = 0; i < prev.length; i++) {
+		if (prev[i]!.name === name && (idx < 0 || prev[i]!.startedAt < prev[idx]!.startedAt)) idx = i;
+	}
+	if (idx < 0) return [...prev];
+	const rest = prev.filter((_, i) => i !== idx);
+	return rest.length ? rest : undefined;
 }
 
 /**

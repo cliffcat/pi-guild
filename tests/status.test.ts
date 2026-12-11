@@ -205,9 +205,24 @@ describe("renderStatusBlock：完整块（startsWith 断不住，得把整行钉
 		expect(out.split("\n")[0]).toBe("◐- worker  2m  idle 6m · 7轮/12工具  sa-abc");
 	});
 
+	test("D3b 并行卡住：lastTool 已被 end(A) 清、B 挂着判卡 → 仍点名卡在 B", () => {
+		const stuck = new Map([["sa-abc", { stuck: true, idleMs: 6 * 60_000 }]]);
+		const out = renderStatusBlock({ ...base, lastTool: undefined, inflightTools: [{ name: "bash", startedAt: base.lastEventTs }] }, ctxOf(stuck));
+		expect(out.split("\n")[0]).toBe("◐- worker  2m  idle 6m · 卡在 bash · 7轮/12工具  sa-abc");
+	});
+
 	test("失败：尾部给 stopReason 而不是工具名", () => {
 		const out = renderStatusBlock({ ...base, status: "failed", stopReason: "timeout", lastTool: "bash" }, ctxOf());
 		expect(out.split("\n")[0]).toBe("✗- worker  2m  timeout · 7轮  sa-abc");
+	});
+
+	test("D3b 并行：lastTool 已被 end(A) 清掉、B 还在跑 → 详情行仍印 B 与 B 的时长", () => {
+		// lastEventTs 设成 1 秒前：时长若取它会印 1s，必须取 B 的起点（7 分钟前）
+		const out = renderStatusBlock(
+			{ ...base, lastTool: undefined, lastEventTs: base.lastEventTs + 7 * 60_000 - 1000, inflightTools: [{ name: "bash", startedAt: base.lastEventTs }] },
+			ctxOf(),
+		);
+		expect(out.split("\n")[0]).toBe("●- worker  2m  bash 7m · 7轮/12工具  sa-abc");
 	});
 
 	test("任务预览压平换行并截 80 字", () => {
@@ -298,6 +313,18 @@ describe("statusFocus：footer 只装一条，得挑对", () => {
 		// 只印时长不印轮次：挂住的 bash 与正常长构建在轮次上完全一样，「这个数字不该这么大」
 		// 是唯一一眼可辨的信号（2026-11-12 实测：bash 挂了 80 分钟，footer 一直是「bash 18轮」）。
 		expect(plain(out!)).toBe("● scout read 5m");
+	});
+
+	test("D3b 并行：end(A) 已清 lastTool、B 还在跑 → 仍印 B 的名字与 B 自己的时长", () => {
+		// lastEventTs 是 100ms 前（end(A) 刚刷过）：时长若取它会印 0s —— 必须来自 B 自己的起点
+		const out = statusFocus(
+			[{ ...r({ lastTool: undefined, turns: 3, lastEventTs: NOW - 100 }), inflightTools: [{ name: "bash", startedAt: NOW - 5 * 60_000 }] }],
+			new Map(),
+			el,
+			16,
+			NOW,
+		);
+		expect(plain(out!)).toBe("● worker bash 5m");
 	});
 
 	test("冷启动（还没跑过工具）→ 说「启动中」，不报 0 轮", () => {

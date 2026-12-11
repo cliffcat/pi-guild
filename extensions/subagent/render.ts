@@ -684,8 +684,10 @@ export interface StatusRowRun {
 	turns: number;
 	toolCalls: number;
 	lastTool?: string;
-	/** 最近一次事件时刻 —— `lastTool` 非空时就是那个工具的开始时刻，用来印已跑时长。 */
+	/** 最近一次事件时刻（存活判据）。老台账回落时 `lastTool` 非空 = 该工具开始时刻，用来印已跑时长；新台账取 `inflightTools[].startedAt`（D3b）。 */
 	lastEventTs?: number;
+	/** D3b：在跑的每个工具（只给显示用，经 `runningToolOf` 读）。 */
+	inflightTools?: readonly { name: string; startedAt: number }[];
 	updatedAt?: number;
 	stopReason?: string;
 	background?: boolean;
@@ -719,14 +721,15 @@ export interface StatusRowCtx {
  */
 export function renderStatusBlock(r: StatusRowRun, ctx: StatusRowCtx): string {
 	const stuck = ctx.stuckOf.get(r.sessionId) ?? { stuck: false, idleMs: 0 };
+	const tool = runningToolOf(r);
 	// 第一行要显示的最关键动态信息，按状态取 —— 一屏扫过去靠它判断
 	// 「在推进 / 卡住 / 结束了」。
 	const tail = stuck.stuck
-		// 卡住时 `lastTool` 就是挂着那个工具（纯静默/模型卡住时为空）—— 点名它，
+		// 卡住时点名挂着的那个工具（`runningToolOf`：并行时 `lastTool` 已被 end(A) 清掉，取在跑的那个；纯静默/模型卡住时为空）—— 点名它，
 		// 否则「卡了 7 分钟」还得另去告警/feed 里找是哪一步卡的。
-		? `idle ${ctx.formatElapsed(stuck.idleMs)}${r.lastTool ? ` · 卡在 ${r.lastTool}` : ""} · ${r.turns}轮/${r.toolCalls}工具`
+		? `idle ${ctx.formatElapsed(stuck.idleMs)}${tool ? ` · 卡在 ${tool.name}` : ""} · ${r.turns}轮/${r.toolCalls}工具`
 		: r.status === "running"
-			? `${r.lastTool ? `${r.lastTool} ${ctx.formatElapsed(Math.max(0, ctx.now - (r.lastEventTs ?? r.updatedAt ?? ctx.now)))} · ` : ""}${r.turns}轮/${r.toolCalls}工具`
+			? `${tool ? `${tool.name} ${ctx.formatElapsed(Math.max(0, ctx.now - (tool.startedAt ?? r.updatedAt ?? ctx.now)))} · ` : ""}${r.turns}轮/${r.toolCalls}工具`
 			: r.status === "failed"
 				? `${r.stopReason ?? "error"} · ${r.turns}轮`
 				: `${r.turns}轮/${r.toolCalls}工具`;
@@ -823,6 +826,25 @@ function colored(agent: string, glyph: string): string {
 }
 
 /**
+ * D3b：此刻该印的那个工具（名字 + 起点）。footer 焦点段与 status 详情行**共用**，口径不分叉。
+ *
+ * 并行时 `end(A)` 会清 `lastTool`，而 B 还在跑 —— 只看 `lastTool` 会印「思考中」，把
+ * 「工具挂死」唯一的人眼信号删掉。有 `inflightTools` 就取**最早开始**的那个（最可能是挂住的），
+ * 时长用它自己的起点，**不用 `lastEventTs`**（那是存活判据，任何事件都会刷新它）。
+ * 老台账没有 `inflightTools` → 回落 `lastTool + lastEventTs`（原不变量：`render.ts` 字段注释）。
+ */
+export function runningToolOf(r: {
+	lastTool?: string;
+	lastEventTs?: number;
+	updatedAt?: number;
+	inflightTools?: readonly { name: string; startedAt: number }[];
+}): { name: string; startedAt?: number } | undefined {
+	const list = r.inflightTools;
+	if (list?.length) return list.reduce((a, b) => (b.startedAt < a.startedAt ? b : a));
+	return r.lastTool ? { name: r.lastTool, startedAt: r.lastEventTs ?? r.updatedAt } : undefined;
+}
+
+/**
  * footer 那一段"正在动的证据"。
  *
  * footer 只有一行、还要和 git branch / context 用量抢位置，所以**只装一条**。
@@ -843,6 +865,8 @@ export function statusFocus(
 		/** 收到过子进程事件（`RunRecord.heardEvent`）：有它就不算冷启动 */
 		heardEvent?: boolean;
 		thinkingLevel?: string;
+		/** D3b：在跑的每个工具（只给显示用）。 */
+		inflightTools?: readonly { name: string; startedAt: number }[];
 	}[],
 	stuckOf: ReadonlyMap<string, { stuck: boolean; idleMs: number }>,
 	formatElapsed: (ms: number) => string,
@@ -863,20 +887,21 @@ export function statusFocus(
 	if (stuckOne) {
 		return `${colored(displayAgent, STUCK_GLYPH)} ${name} 卡 ${formatElapsed(stuckOf.get(stuckOne.sessionId)!.idleMs)}`;
 	}
-	// `lastTool` 只在工具执行期间非空，`tool_execution_end` 就清 —— 所以「为空」有**三种**含义：
+	// `runningToolOf` 为空（`lastTool` 空、也没有在跑的 `inflightTools`）有**三种**含义：
 	// 真冷启动（子进程还没吐过任何东西）、首轮模型正在生成（事件已在流，但 turns 还没 ++）、
 	// 刚跑完工具等下一轮（≥1 轮）。前两种混成一句「启动中」，整个任务期间就都在说启动中
 	// （焦点恰好总落在刚结束工具、活动最新的那条）。首轮那一半看 `heardEvent`：
 	// 不能拿 `lastEventTs` 与 `startedAt` 相比 —— 那对是存活判据，续跑时必然不等。
 	const heard = pick.heardEvent === true;
-	// `lastEventTs` 在 `tool_execution_start` 时刷新 —— 所以 `lastTool` 非空时它能直接当
-	// 「这个工具的开始时刻」。**时长必须印出来**：一个挂了 15 分钟的 bash 和正常长构建
+	// 工具名与起点取自 `runningToolOf`（D3b：并行时 `end(A)` 后仍是 B 的名字与 B 自己的起点；
+	// 老台账回落 `lastTool + lastEventTs`）。**时长必须印出来**：一个挂了 15 分钟的 bash 和正常长构建
 	// 在其它字段上完全一样，人眼只能靠「这个数字不该这么大」发现。
-	const toolFor = pick.lastTool
-		? ` ${formatElapsed(Math.max(0, now - (pick.lastEventTs ?? pick.updatedAt)))}`
+	const tool = runningToolOf(pick);
+	const toolFor = tool
+		? ` ${formatElapsed(Math.max(0, now - (tool.startedAt ?? pick.updatedAt)))}`
 		: "";
-	const tail = pick.lastTool
-		? `${pick.lastTool}${toolFor}`
+	const tail = tool
+		? `${tool.name}${toolFor}`
 		: pick.turns > 0
 			? `思考中 ${pick.turns}轮`
 			: heard

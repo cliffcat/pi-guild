@@ -28,7 +28,7 @@ subagent_collect    fetch results of background runs
 subagent_continue   resume a failed run in its original session
 ```
 
-**Verified by tests, not claims:** `bun run test` → 985 passing, 0 failing across 40 files. `bun scripts/mutation-check.ts` injects 250 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 1014 passing, 0 failing across 42 files. `bun scripts/mutation-check.ts` injects 267 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 
@@ -224,7 +224,7 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 
 One file, one job; arrows are the **only** allowed import directions.
 ```
-result.ts    (399)   outcome model, silent window  ← zero I/O, anyone may depend on it
+result.ts    (577)   outcome model, silent window  ← zero I/O, anyone may depend on it
 scope.ts     (306)   write-scope gate: in-batch + cross-batch, path anchoring  ← zero I/O
 agents.ts    (1547)  who may be dispatched + argv + precheck + child interpreter  → result
 errlog.ts    (510)   mechanism error log + disk redaction + folding  ← zero repo deps

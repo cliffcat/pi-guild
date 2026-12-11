@@ -138,6 +138,11 @@ export interface RunRecord {
 	 * 消费方：`stuck.ts` 的判卡、`index.ts` 的 `busy`、`releaseBoundMs` 的占位档。
 	 */
 	inflightCount?: number;
+	/**
+	 * D3b：此刻在跑的每个工具（`toolCallId` 建键）。**只给显示用**（`render.ts` 的
+	 * `runningToolOf`）—— 判卡 / 忙闲 / 占位释放不许读它。终态写 `undefined`。
+	 */
+	inflightTools?: { id: string; name: string; startedAt: number }[];
 	startedAt: number;
 	/**
 	 * 本次尝试（第 N 次）的起点。`startedAt` 是**任务线**首次起点、续跑不重置，
@@ -355,12 +360,12 @@ export function parityMissing(
  * **界面说卡、告警不响**。假警报比不显示更坏：它会让人以为告警机制坏了。
  *
  * **为什么 status 仍取盘**：别的进程可能续跑过这条 run（`subagent_continue`），
- * 内存那份只有本进程知道的状态是旧的。所以只把「节流会落后的两个字段」换成内存值。
+ * 内存那份只有本进程知道的状态是旧的。所以只把节流会落后的 `lastTool` / `inflightCount` / `inflightTools` / `lastEventTs` 换成内存值。
  */
 export function mergeRunView(onDisk: RunRecord | undefined, live: RunRecord | undefined): RunRecord | undefined {
 	if (!live) return onDisk;
 	if (!onDisk) return live;
-	return { ...onDisk, lastTool: live.lastTool, inflightCount: live.inflightCount, lastEventTs: live.lastEventTs };
+	return { ...onDisk, lastTool: live.lastTool, inflightCount: live.inflightCount, inflightTools: live.inflightTools, lastEventTs: live.lastEventTs };
 }
 
 export const runListeners = new Set<RunListener>();
@@ -647,6 +652,8 @@ export function readRuns(): RunRecord[] {
 				// 续跑继承的，分不清是哪一轮卡过（会把上一轮的痕迹算到这一轮头上）。
 				parsed.stopReason = "stale";
 				parsed.staleAt = Date.now();
+				// D3b：终态不残留「在跑」的工具（显示只在 running 读，这里守「终态写 undefined」的不变式）
+				parsed.inflightTools = undefined;
 				writeStaleTerminal(parsed);
 			}
 			out.push(parsed);

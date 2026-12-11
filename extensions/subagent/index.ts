@@ -51,6 +51,7 @@ import {
 	renderSubagentResult,
 	shouldShowScope,
 	sortRunsForDisplay,
+	runningToolOf,
 } from "./render.ts";
 import {
 	RUN_DIR,
@@ -134,6 +135,8 @@ import {
 	appendCapped,
 	appendHead,
 	bumpInflight,
+	inflightOnStart,
+	inflightOnEnd,
 	toolBusyNow,
 	appendLineCapped,
 	pushMessageCapped,
@@ -1276,6 +1279,8 @@ async function runSingleAgentOnce(
 			// 终态写也带着它 —— 但落盘后没人再改，所以不需要进 `mergeRunView`。
 			sawStream,
 			inflightCount: currentResult.inflightCount,
+			// D3b：只给显示用；终态不残留「还在跑」的工具（终态显示走 lastToolDone）。
+			inflightTools: final ? undefined : currentResult.inflightTools,
 			idleWindowMs: idleWindow,
 			// token 用量进台账（A3）：`.out.json` 24h 就 prune，「按天/项目/角色聚合
 			// 每个子 agent 烧了多少」这个最基本的排查 24h 后就没数据了。在 syncRun
@@ -1474,6 +1479,8 @@ async function runSingleAgentOnce(
 						currentResult.inflightCount = bumpInflight(currentResult.inflightCount, 1);
 						const name = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof name === "string" && name) currentResult.lastTool = name;
+						// D3b：按 toolCallId 登记（只给显示用）。守卫在纯函数里 —— 放这里时 `if (false)` 变异测不出。
+						currentResult.inflightTools = inflightOnStart(currentResult.inflightTools, event, Date.now());
 						// force：工具名字刚变，界面要立刻看到「在跑什么」（否则静默期内永远是空）
 						touch(true);
 						return;
@@ -1489,8 +1496,11 @@ async function runSingleAgentOnce(
 						const doneName = event.toolName ?? event.name ?? event.tool?.name;
 						if (typeof doneName === "string" && doneName) currentResult.lastToolDone = doneName;
 						currentResult.inflightCount = bumpInflight(currentResult.inflightCount, -1);
-						// **lastTool 仍然清**（footer 的「正在跑什么」用它）：并行时另一个工具还在跑，
-						// 此时 footer 会短暂显示「思考中」—— 那是 D3b（显示层），与本条（判据层）分开。
+						// D3b：按 id 移除、计数归零整清（真实事件序是完成序 start(A) start(B) end(B) end(A)，
+						// 按名字删会删错同名的）。必须在 bump 之后：传的是减完的计数。
+						currentResult.inflightTools = inflightOnEnd(currentResult.inflightTools, event, currentResult.inflightCount);
+						// **lastTool 仍然清**（语义不动，9 处消费方）：并行时另一个工具还在跑，
+						// footer 靠 `inflightTools`（D3b，显示层）继续印它，与本条（判据层）分开。
 						currentResult.lastTool = undefined;
 						// force 同上：清空这一下也得立刻落到界面上
 						touch(true);
@@ -1676,6 +1686,9 @@ async function runSingleAgentOnce(
 					// 会把上一轮的时间当成这次的（status 里显示「3 小时前检出」）。
 					stuckAt = Date.now();
 					syncRun(undefined, true);
+					// D3b：并行时 end(A) 已清 lastTool，挂着的是 B —— 点名用显示层同一个取值（只是文案，不参与判据）。
+					// 不点名时通知会推荐 subagent_continue，而工具在跑时它必被双写者闸拒。
+					const hangingTool = runningToolOf(currentResult)?.name;
 					// 跨进程留痕：`sendMessage` 在无 UI 会话（`pi -p` / 定时任务）里可能没人消费，
 					// 嵌套时也只到本层。feed 是 append-only、多进程可读、写失败不 throw ——
 					// 「检出了却没人知道」时，至少事后能在时间线里查到。
@@ -1684,7 +1697,7 @@ async function runSingleAgentOnce(
 							kind: "run.stuck",
 							actor: agentKey(agent),
 							target: sessionId,
-							summary: `idle ${formatElapsed(idleMs)} · ${currentResult.usage.turns}轮/${currentResult.toolCalls ?? 0}工具${currentResult.lastTool ? ` · 卡在 ${currentResult.lastTool}` : ""}`,
+							summary: `idle ${formatElapsed(idleMs)} · ${currentResult.usage.turns}轮/${currentResult.toolCalls ?? 0}工具${hangingTool ? ` · 卡在 ${hangingTool}` : ""}`,
 							runId: sessionId,
 						}),
 					);
@@ -1698,7 +1711,7 @@ async function runSingleAgentOnce(
 						toolCalls: currentResult.toolCalls ?? 0,
 						lastToolDone: currentResult.lastToolDone,
 						// 挂着的那个工具（`lastToolDone` 是最后**跑完**的，会指向上一件事）
-						stuckTool: currentResult.lastTool,
+						stuckTool: hangingTool,
 					});
 				},
 			});
@@ -5336,6 +5349,7 @@ function categoryHint(index?: AgentIndex): string {
 				...rec,
 				status: "failed",
 				stopReason: "shutdown",
+				inflightTools: undefined, // D3b：终态不残留（rec 是最后一份 running 快照，不经 syncRun 的 final 分支）
 				updatedAt: Date.now(),
 				summary: "会话关闭时被杀（不是任务失败）。可 subagent_continue 接着做，或重新派活。",
 			});
