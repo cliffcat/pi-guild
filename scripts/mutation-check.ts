@@ -1921,8 +1921,8 @@ const MUTANTS: Mutant[] = [
 		id: "M199",
 		file: "errlog.ts",
 		why: "internal 从 DISK_ONLY_STAGES 里掉了 → stage 未登记（或被挪进 SURFACED 占住环形缓冲），而它是唯一一条「无 result 对象、takeMechanismErrors 永不领取」的落盘来源",
-		from: "\t\"internal\",\n\t\"board-ensure\", \"board-read\",",
-		to: "\t\"board-ensure\", \"board-read\",",
+		from: "\t\"internal\",\n\t// stderr 通道的首次收据（2026-12-11）：只在诊断「通道断了 vs 本来没数据」时用，\n\t// 与任务成败无关 —— 挂进白名单就是给每个会话发一条无意义注记。\n\t\"child-stderr-first\",\n\t\"board-ensure\", \"board-read\",",
+		to: "\t// stderr 通道的首次收据（2026-12-11）：只在诊断「通道断了 vs 本来没数据」时用，\n\t// 与任务成败无关 —— 挂进白名单就是给每个会话发一条无意义注记。\n\t\"child-stderr-first\",\n\t\"board-ensure\", \"board-read\",",
 	},
 	{
 		id: "M203",

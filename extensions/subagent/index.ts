@@ -1577,8 +1577,24 @@ async function runSingleAgentOnce(
 			// 一个吐着警告但永不返回的工具会被当成「一直在动」。
 			// `syncRun` 自带 `updatedAt: now`，台账新鲜度 / stale 降级 / 双写者闸全不受影响。
 			const stderrDecoder = new StringDecoder("utf8");
+			// **通道可观测**：`stderr` 字段在生产台账里长期为空，而这恰好也是「没数据」与
+			// 「通道断了」两种截然不同的事实的共同表现 —— 区分它们的唯一证据是「回调到底
+			// 有没有被触发过」。只记一次（每 run 最多一条），且只落盘、不进返回文本。
+			// 2026-12-11 定位：「子进程 writeSync(2) 成功返回 23 字节，父进程台账 0B」时，
+			// 无任何日志能回答这件事 —— 加这条就是为了让下一次能二分（回调没触发 = 通道断，
+			// 触发但台账空 = 持久化吞了）。
+			let stderrSaw = false;
 			proc.stderr.on("data", (data) => {
+				const raw = data.length;
 				const chunk = stripSessionNoise(stderrDecoder.write(data));
+				if (!stderrSaw) {
+					stderrSaw = true;
+					logMechanismError("child-stderr-first", new Error("子进程 stderr 首次收到数据"), {
+						sessionId,
+						agent: canonicalName,
+						detail: { pid: proc.pid, rawBytes: raw, filteredChars: chunk.length },
+					});
+				}
 				stderrHead = appendHead(stderrHead, chunk, 300);
 				currentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);
 				syncRun();

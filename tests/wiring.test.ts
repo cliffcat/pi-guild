@@ -352,7 +352,11 @@ describe("D6/D7 的接线细节（评审抓到的两个 Major）", () => {
 		// 占位档（releaseBoundMs）都读它 —— toolCeilingMs 被 stderr 单方面架空，永不判卡。
 		const at = indexSrc.indexOf('proc.stderr.on("data"');
 		expect(at).toBeGreaterThan(0);
-		const body = indexSrc.slice(at, indexSrc.indexOf("});", at));
+		// 终点必须跨过整个回调体：回内内部新增日志也会带自己的 `});`，
+		// 拿第一个 `});` 作终点会切在日志里（2026-12-11 加 child-stderr-first 时实测红）。
+		const end = indexSrc.indexOf("liveProcs.add(proc);", at);
+		expect(end).toBeGreaterThan(at);
+		const body = indexSrc.slice(at, end);
 		expect(body).toContain("syncRun();");
 		expect(body).not.toContain("touch(");
 	});
@@ -609,9 +613,10 @@ describe("台账 agent 口径：规范 key（team/name）", () => {
 		// persistRun 的台账 + writeStoredOutput 的 .out.json。只断言 toContain 时，
 		// 变异只改第一处仍然绿（同 wiring 早退档位那条的教训）。
 		// **精确计数**（不是 >=）：`>=` 会让「把某一处改回 agentName」仍然通过 ——
-		// M161（persistRun 回退）就是这么存活的。17 = 内层 15 处（含 stdout 行缓冲溢出那条），
-		// 另 2 处在后台崩溃补写（execute 层，独立解析）；新增落盘出口必须在这里一并加数。
-		expect(flatIndex.match(/agent: canonicalName,/g)?.length ?? 0).toBe(17);
+		// M161（persistRun 回退）就是这么存活的。18 = 内层 16 处（含 stdout 行缓冲溢出那条
+		// 与 stderr 首收据），另 2 处在后台崩溃补写（execute 层，独立解析）；
+		// 新增落盘出口必须在这里一并加数。
+		expect(flatIndex.match(/agent: canonicalName,/g)?.length ?? 0).toBe(18);
 	});
 
 	test("agentName 只允许出现在既定白名单位置", () => {

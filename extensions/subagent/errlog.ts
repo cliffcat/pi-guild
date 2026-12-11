@@ -192,6 +192,9 @@ export const DISK_ONLY_STAGES = new Set([
 	// `SURFACED_STAGES` 就变成「surface 但无人领」→ 永不出队、长住 50 条环形缓冲，
 	// 溢出时把真信号挤成 `droppedCount`。与 `prune-run` 同一个坑。
 	"internal",
+	// stderr 通道的首次收据（2026-12-11）：只在诊断「通道断了 vs 本来没数据」时用，
+	// 与任务成败无关 —— 挂进白名单就是给每个会话发一条无意义注记。
+	"child-stderr-first",
 	"board-ensure", "board-read", "cwd-missing", "feed-append", "feed-read", "healRunPerms",
 	"mapWithConcurrencyLimit", "notify-channel", "notify-stuck", "notify-stuck-entry", "notify-terminal", "parity-sentinel", "overflow-counter",
 	"playSound", "preempt-persist-run", "preempt-poll", "preempt-race-loser", "prune-run", "queueWake",
