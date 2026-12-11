@@ -212,6 +212,10 @@ export interface RunRecord {
 	 * 的事件**（含 message_start / message_update / tool 事件）—— `message_end` 在长思考时
 	 * 十几分钟不发一次，只盯那两个点会把「闷头在想」误判成卡死。stderr 不算：它只 append
 	 * 进日志，不代表模型在出东西（只吐垃圾的子进程走的是启动失败路径）。
+	 *
+	 * **2026-12-11 修正**：stderr 回调从 `touch()` 改成 `syncRun()` —— 在这之前代码与
+	 * 这句相反，stderr 也算成进展，于是 `toolCeilingMs`（专为「工具挂死」加的上限）
+	 * 被单方面架空：判卡漏报 + 续命多烧满 `MAX_TIMEOUT_EXTENSIONS` 轮。
 	 */
 	lastEventTs?: number;
 	/**

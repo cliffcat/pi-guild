@@ -345,6 +345,17 @@ describe("D6/D7 的接线细节（评审抓到的两个 Major）", () => {
 		expect(body).toContain("if (!sawStream)");
 		expect(body).toContain("touch(true)");
 	});
+
+	test("stderr 不算进展：回调里只 syncRun()，不许 touch()", () => {
+		// 2026-12-11：这里原来是 touch()，与 runs.ts 对 lastEventTs 的定调（「stderr 不算」）
+		// 相反。touch 会刷 lastActivityAt，而判卡（stuck.ts 的 idleMs）、续命（armTimeout）、
+		// 占位档（releaseBoundMs）都读它 —— toolCeilingMs 被 stderr 单方面架空，永不判卡。
+		const at = indexSrc.indexOf('proc.stderr.on("data"');
+		expect(at).toBeGreaterThan(0);
+		const body = indexSrc.slice(at, indexSrc.indexOf("});", at));
+		expect(body).toContain("syncRun();");
+		expect(body).not.toContain("touch(");
+	});
 });
 
 describe("僵尸占位与误关窗口", () => {

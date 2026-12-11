@@ -1423,6 +1423,9 @@ async function runSingleAgentOnce(
 			 * 上一个快照 —— `liveRuns` / 台账里的 `lastTool` 一直是空，footer 只能显示
 			 * 「思考中」，没东西可计时（2026-12-08 探针实测：设了 bash 之后 8 秒仍是 `tool=-`）。
 			 * 这与 2026-11-12「挂 82 分钟看不见」同源：静默期没有任何东西会来问一句。
+			 *
+			 * **只给子进程事件（stdout）用**：它同时置 `heardEvent`（「启动中 / 思考中」的分辨）
+			 * 并刷 `lastActivityAt`（存活与判卡共用）。stderr 两样都不该占，那里直接 `syncRun()`。
 			 */
 			const touch = (force = false) => {
 				heardEvent = true;
@@ -1565,12 +1568,20 @@ async function runSingleAgentOnce(
 			// stderr 也必须用 StringDecoder：`data.toString()` 按各自 chunk 独立解码，
 			// 一个中文字（3 字节）落在 64KB pipe 边界会被切成两半 → U+FFFD。
 			// stdout 早就有这层（上面），stderr 漏了很久 —— 中文报错正是跟着 stderr 来的。
+			//
+			// **这里用 `syncRun()`，不是 `touch()`**：stderr 说明「进程还在吐东西」，
+			// 不说明「模型在出东西」—— 这是 `runs.ts` 对 `lastEventTs` 的定调。
+			// 用 `touch()` 会把它当进展刷 `lastActivityAt`，而三处判据都读那个值：
+			// `stuck.ts` 的 `idleMs`、`armTimeout` 的续命、`releaseBoundMs` 的占位档。
+			// 后果是 `toolCeilingMs`（专为「工具挂死」而加的上限）被 stderr 单方面架空：
+			// 一个吐着警告但永不返回的工具会被当成「一直在动」。
+			// `syncRun` 自带 `updatedAt: now`，台账新鲜度 / stale 降级 / 双写者闸全不受影响。
 			const stderrDecoder = new StringDecoder("utf8");
 			proc.stderr.on("data", (data) => {
 				const chunk = stripSessionNoise(stderrDecoder.write(data));
 				stderrHead = appendHead(stderrHead, chunk, 300);
 				currentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);
-				touch();
+				syncRun();
 			});
 
 			liveProcs.add(proc);

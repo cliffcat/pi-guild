@@ -466,6 +466,13 @@ const MUTANTS: Mutant[] = [
 		to: "\tif (false) return dropInflight(prev, id);",
 	},
 	{
+		id: "M259h",
+		file: "index.ts",
+		why: "stderr 回调退回 touch() →「有输出」被当成「有进展」，刷 lastActivityAt；判卡（stuck 的 idleMs）、续命（armTimeout）、占位档全读它，于是 toolCeilingMs 被单方面架空：吐着警告但永不返回的工具永不判卡（2026-11-12「挂 82 分钟」同一形态）",
+		from: "\t\t\t\tcurrentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);\n\t\t\t\tsyncRun();",
+		to: "\t\t\t\tcurrentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);\n\t\t\t\ttouch();",
+	},
+	{
 		id: "M258m",
 		file: "index.ts",
 		why: "溢出时先 return 再处理完整行 → 同一块里的 message_end / tool_execution_end 被静默丢掉（评审抓到的 Major）",
