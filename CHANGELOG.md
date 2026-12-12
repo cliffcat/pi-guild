@@ -6,49 +6,24 @@
 
 ### Added
 
-- **界面语言可切：默认中文，可选繁體 / English**（`PI_SUBAGENT_LANG`，2026-12-12）：宿主 pi 的 UI 是英文，而状态栏、结果摘要、桌面通知原本硬编码中文，外部用户装上去是中英混排。改法刻意**不做 i18n**：不引库、不做资源文件、不做 locale 探测、不做复数/日期规则 —— 只加一个 `lang.ts`（29 行，`t(简体, 繁體, english)` + `lang()`），取值只认 `zh` / `zh-Hant` / `en` 三个字面量，其余（`zh-CN` / `zh_TW` / `en-US` / 大写）一律落回 `zh`。
-  - **语言读在调用点**（`t()` 函数体内），不是模块级 `const` —— 现有 11 个 `PI_SUBAGENT_*` 里只有 `MAX_DEPTH` / `MAX_CHILDREN` 那批「进程级不变量」才在模块级读，显示语言是偏好；同 `overflowLimit()` 的先例。副作用是改 env 不用重启进程，测试可在同一进程内切语言。
-  - **范围只有「屏幕上看得到」那层**：footer 计数（`index.ts`）+ 状态焦点 / 结束行 / 派活头 / 折叠行（`render.ts`）+ 通知标题与批次汇总（`notify.ts`），共 25 处。`subagent_status` 明细块、诊断类（`osascript` 不可用 / 通道未送达 / 机制错误）、`channel-sender` 跨端分支**不翻** —— 后两类的用户本来就没有 `channel-sender.mjs`，翻了是纯自用成本。模型侧工具描述与错误消息（约 200 条）也不在本次范围。
-  - **子进程不显式继承**：`childEnv` 已经 `...base` 全量展开，多写一行等于声称子进程行为依赖它 —— 而它只在父进程的 TUI 里渲染。
-  - **三语措辞按三方独立评审（翻译 / 英文母语 / 术语一致性）改过一轮**：繁體「並發」→「並行」（繁中「並發」是并发症）、简体「用时」对齐「耗时」；英文 `pushed back` → `arrives later`（英文里 push back 是「反驳」）、`timeout` → `timed out`、`2 parallel` → `2 in parallel`、`{n} failed` → `{n} not done`（该数是 `isFailedResult` 的结果，含 timeout/aborted，与中文「未完成」外延一致）、`done in {n} turns` → `done after {n} turn(s)`（原来 1 轮会印 `1 turns`）。术语统一：在跑一律「运行中 / 執行中 / running」，续跑成功一律「续跑 / 續跑 / recovered」。中文排版：全角括号、数字与量词之间留空格。
-  - 断言：`tests/render.test.ts` 三条 + `tests/notify.test.ts` 两条，全部测**性质**（有没有汉字、非法值是否落回简体、EN 会不会把 footer 撑爆），不断言「期望英文串是什么」——后者是把新文案抄进测试，同义反复。默认中文路径下 197 处既有中文断言**零改动**，全部继续绿。
-
-- **派活的渠道与运行面留痕**（观察期判据可观测性，2026-12-11）：`docs/待办.md` 的观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。动手前三角色评估（planner / architect-reviewer / verifier）定方向，动手后三角色对抗复检（reviewer / gstack-investigator / doc-auditor）改掉了四个真问题，落成零 schema 改动的两处 feed：
-  - `dispatch.context`（`index.ts` 的 `run.start` 落点旁）：`origin=<渠道> mode=<tui|rpc|json|print>`。**记 `mode` 不记 `hasUI`** —— pi 的 `ExtensionContext` 里 `hasUI` 在 TUI 与 RPC 都是 `true`，语音端恰恰落 `true`，和「有没有人看着」正相反；`mode` 信息严格更多，一个字段同时答「语音端派过活吗」与「无 UI 场景跑过吗」。值来自模块级 `currentDispatchContext`，照 `currentParentSessionId` 的先例在三处 `execute` 入口设一次、`runSingleAgentOnce` 读一次存常量（不新增传参链，也不现读 ctx —— `/new` 之后会变）。
-  - `notify.attempt`（`notify.ts` 的 `pushSummary` spool 分支）：`channel=… from=… ok=… chars=… runs=…`，带 `runId`。之前**只有失败记** `notify-channel`，成功是静默路径 —— 而「播报有没有发出去」正是判据问的，且成功是常态。
-  **`depth` 必须与 `mode` 一起读**（复检抓到的 A 级问题）：子 agent 一律 `--mode json -p` 启动（`agents.ts` 的 `buildChildArgs`），所以 depth≥2 的派活天然是 `mode=json` —— 单看 `mode` 会把「子 agent 派孙 agent」误判成「无 UI 一次性调用」，判据拿到相反结论。`depth=0 且 mode∈{json,print}` 才是真无 UI。
-  **复检改掉的另外三处**：①`ctx?.mode ?? "tui"` 的兜底是死代码（`ctx` 不可能 undefined，同函数里 `ctx.cwd` 都没用 `?.`），而且兜底值 `tui` 恰好是判据要否定的那一档 —— 改成 `ctx.mode`；②渠道与运行面从模块级变量搬进 `DispatchDefaults`（模块变量的死穴：后台批次 / 并行的后续成员几分钟后才进 `runSingleAgentOnce`，那会儿早被下一次 `execute` 覆盖；本仓 `DispatchDefaults` 的注释原文就写着「没有模块级全局变量的先例」）；③`notify.sent` 改名 `notify.attempt` 并带 `runId`（`ok=false` 时也叫 sent 语义不对，且没有关联字段就无法与 `run.stuck` join，判据承诺的查法物理上做不到）。
-  **没动 `RunRecord`**：三个角色都指向同一条 —— `render.ts` / `result.ts` / `scripts/usage.ts` 里搜 `origin|hasUI|channel` 零命中，今天没有任何消费方；`mergeRunView` 的契约也只覆盖「节流会落后的那几个字段」，静态字段本就是 `{...onDisk}` 透传，加进去反而破坏那条注释。顺带记下两个失真点（未修，属既有行为）：`childEnv` 把 `PI_TASK_ORIGIN` 硬封 `terminal`（`agents.ts:1046`，所以 depth≥2 恒 terminal）、`subagent_continue` 用续跑方的 ctx 建 `dispatchDefaults`（`:5213`）。断言：`tests/wiring.test.ts` 三条；锚点 M259i / M259j。
+- **界面文案可切语言**（`PI_SUBAGENT_LANG`）：默认中文，设 `en` 或 `zh-Hant` 切换状态栏、结果摘要与桌面通知的语言。不装依赖、不做 locale 探测；工具描述与错误消息保持中文。
+- **派活记下渠道与运行面**：新增 `dispatch.context` 与 `notify.attempt` 两条 feed 事件，回答「任务从哪个端派出、有没有界面、播报有没有发出去」。此前这几个字段从没落盘，观察期的判据只能靠猜。
 
 ### Changed
 
-- **后台派活上限独立一档**（D5，2026-12-10）：`ChildSlots.acquire(kind)` 分前台/后台两个计数，后台最多 `MAX_CHILDREN - 1`（默认 3），总预算不变、永远给前台留一格。此前 parallel >1 默认后台，派 4 个后台任务就锁死整个会话最长 85 分钟，而五个 subagent 工具里没有 kill —— 主 agent 侧无出口。kind 在 acquire 那一刻定死，被抢占的前台批次**仍算前台**（不做跨池转移）。`subagent_status` 多印一项「后台 x/3」，后台额度满时的错误文案点明是哪一档（旧文案说「已达上限 4」会误导）。**后台永远不借溢出槽**（3 后台 + 1 前台时 `slotsUsed` 已到总数，借了就把保留位吃光）；**派活回执**改用 `backgroundSlotsNote` 分开说「后台额度」与「并发」——超额时明说会被拒，不再是「都会起来，不会失败」。工具描述与 README 同步写出这个限制。
+- **后台派活额度独立**：后台最多 `MAX_CHILDREN - 1` 个（默认 3），永远给前台留一格。此前派 4 个后台任务会把整个会话锁死最长 85 分钟，而五个 `subagent*` 工具里没有 kill。
+- **界面措辞**：「在跑」统一为「运行中」，续跑成功统一为「续跑」；中文排版统一全角括号，数字与量词之间留空格。
 
 ### Fixed
 
-- **stderr 被算成「有进展」**（2026-12-11）：`index.ts` 的 stderr 回调里写的是 `touch()`，它无条件刷 `currentResult.lastActivityAt`，而台账 `lastEventTs` 取的就是它 —— 三处判据都读那个值：`stuck.ts` 的 `idleMs`（判卡）、`armTimeout` 的续命、`releaseBoundMs` 的占位档。后果是 `toolCeilingMs`（专为「工具挂死」加的上限）被 stderr 单方面架空：一个吐着警告但永不返回的工具会被当成「一直在动」。而 `runs.ts` 对 `lastEventTs` 的注释本来就写着「stderr 不算：它只 append 进日志，不代表模型在出东西」—— 代码与自己的文档相反。改成 `syncRun()`：自带 `updatedAt: now`，台账新鲜度 / stale 降级 / 双写者闸全不受影响，只是不再伪造「进展」；`heardEvent` 也不再被 stderr 推进（那只服务于「启动中 / 思考中」的分辨）。
-  **可达性（2026-12-11 修正）**：通道是通的，代理写进 fd 2 的字节确实到达父进程、落在 `.out.json` 的 `stderr` 里（91 条输出里 12 条非空，全部是探针实验产生的）。生产环境 79 条为空，是因为 pi 在工具执行期间本来就不写 stderr —— 唯一的常驻写入是子进程启动时那条 `Warning: No project session found ...`，它被 `stripSessionNoise` 过滤成空串，但**过滤后仍会走到回调**。所以 `touch()` 每次子进程启动都会刷一次 `lastActivityAt`：窗口短、量小，不是「持续架空」，但确实与「stderr 不算进展」的定调相反。断言 `tests/wiring.test.ts`（改回 `touch()` 就红）；锚点 M259h。
-- **并行工具下 footer 把还在跑的工具印成「思考中」**（D3b，2026-12-11；原推迟，四角色复判改为修）：真实事件序是完成序 `start(A) start(B) end(B) end(A)`，`end` 清 `lastTool` 后 footer 与 `subagent_status` 详情行退回「思考中 N轮」，窗口 = 最慢工具的剩余时长，无上限。D3a 之后工具在跑时判卡被有意豁免，footer 的工具时长是「工具挂死」唯一的人眼信号，这个窗口正好把它删掉。新增 `inflightTools`（按 `toolCallId` 建键，同名并行按名字删会删错），**只给显示用**，经 `runningToolOf()` 取最早开始的那个，时长用它自己的起点；进台账与 `mergeRunView`，终态清空，老台账回落 `lastTool + lastEventTs`。`lastTool` / `lastEventTs` / `inflightCount` 语义不动（否掉的 D′ 方案要停推 `lastActivityAt`，会碰判卡、占位闸、续跑双写闸三处存活判据）。真机：sleep 5 + sleep 40 并行，sleep 5 结束后 footer 与详情行从 `bash 8s` 连续增长到 `bash 38s`。守卫、按 id 删、计数归零整清都在纯函数 `inflightOnStart` / `inflightOnEnd` 里，调用点只剩一行赋值。原因是事后审查实测：守卫放在调用点时，`if (false)` 这类变异全量 1000 pass 照样活。卡住分支同步改用它点名：详情行「卡在 X」、`run.stuck` feed、卡死通知 `stuckTool`。不改的话，B 挂住时这三处都不点名，通知还会推荐一定会被双写者闸拒掉的 `subagent_continue`。shutdown 和 stale 降级两条终态路径也补上了清空。另加读取白名单断言：判据代码一个字都不许读它。`tests/inflight.test.ts`（含事件回放）、status / runview 新用例；锚点改写 M194 / M247 / M258v，新增 M258q–z、M259a–g（共 17 条）；mutation 268/268。
-- **`subagent_list({ category })` 把 `"all"` 当不存在的类目**（2026-12-10 真机：saucevoice 会话想拿全部角色名，传了 `category:"all"` —— 同族 `subagent_status` 就有 `all:true`，参数迁移很自然 —— 拿回「没有匹配的团队。」，于是放弃工具退回 `ls agents/` 看目录）。三处一起修：① `"all"`/空串/大小写变体 = 不筛（`"all"` 列为保留词，团队真把 category 写成它也永不列为合法值）；② 工具描述写出**合法类目值**（取自启动时已有的 `bootIndex`，不再二次扫盘；之前描述里一个值都不给，模型只能编）；③ 类目猜错时回可用值清单而不是静默空串，且 `team` 与 `category` 同给时按 team 归因（原来会自相矛盾地说「没有 design，可用值含 design」）。按类目筛也走摘要行、带全部角色名（原先只给「N 人」的头，等于让模型再猜一轮）。`tests/sublist.test.ts` 5 条，三处分别变异均被杀。
-- **并行工具下的忙闲判据**（D3a，2026-12-10）：并行事件序 `start(A) start(B) end(A) end(B)` 导致 `end(A)` 清空 `lastTool` 而 B 还在跑，三个后果 —— 误判卡死 / 超时 `busy` 判错（少续命一轮）/ 写范围占位从 `ORPHAN_MAX_AGE_MS`（490 分钟）缩到 `IDLE_RELEASE_MS`（10 分钟）（B 还在写文件时放行，静默撞车）。新增 `inflightCount` + `toolBusyNow`；三个判据点（`stuck.ts` 的 `toolBusy`、`index.ts` 的 `busy`、`releaseBoundMs`）与状态降级、`mergeRunView` 全部改用它，老台账回落 `lastTool`。**`lastTool` 语义没动**（footer 仍显示「正在跑什么」，不碰 `render.ts` 的时间不变量）。
-- **冷启动卡死门控**（D4，2026-12-10）：`hasProgress` 只认 `turns`/`toolCalls`，首轮流式过但一轮没完成、也没调工具的 run 永不判卡死。新增 `sawStream`（只在 `message_update` 置位，**不用 `heardEvent`** —— 它 `message_start` 就置位，非流式网关会把长推理误报成卡死）。实测 29 条 `run.stuck` 全部有进展，这条路径此前从没触发过。
-- **子进程驻留量上限**（`docs/未修缺陷修复方案.md` 的 D1/D2/D6/D7，2026-12-10）：
-  - `stderr` 内存无上限 → `appendCapped` + `STDERR_CAP=4000`（与落盘 `slice(-4000)` 同值，不留死容量）
-  - `messages` 内存无上限 → `pushMessageCapped` + `MESSAGES_CAP=200`（纯尾部；`.out.json` 本来就不存 messages，不丢盘上证据）
-  - `stderr` 缺 `StringDecoder`（中文报错落在 64KB pipe 边界被切成 U+FFFD）→ 补上，与 stdout 同款
-  - `stdout` 行缓冲无上限 → `appendLineCapped` + `STDOUT_LINE_CAP=8MB`，超限丢弃并记一条 `stdout-parse`（**先处理同块的完整行再判溢出**，否则超长半行之前的 `message_end` 会被连带丢掉）
-  - 顺带：启动失败诊断改用独立的 `appendHead`（stderr 只保尾会让第一行真因丢失）
-  验收：`bun test` 982 pass / 0 fail（新增 `tests/buffer.test.ts` 17 条）；
-  `mutation-check` 250/250（新增 M258a-p）；`typecheck-gate` 0 错；`check-docs` 一致。
-- **派齐哨兵不再把排队成员报成「从未启动」**：后台 parallel 也走并发池（默认 2、上限 4），
-  派 8 个时后 6 个在 60 秒那刻还没 spawn —— 原文的 `neverStartedSessionIds` 只看台账有没有，
-  于是把正常排队的 6 个全报成「60 秒内从未启动」，与回执「排队不会失败」自相矛盾。
-  新增纯函数 `parityMissing(planned, pending, ledger, concurrency)`：并发池按序启动
-  （已完成 D 个 → 最多拉起 D+C 个），只报「该起来却没起来」的；哨兵改调它。
-  5 条新测试（红→绿）+ 2 个变异锚点 M252a/M252b 钉住。
-- **软链 `.learnings` 仓的沉淀提醒补回**：2026-12-08 用 `[ ! -L .learnings ]` 修掉
-  「每次提交都被误拦」时把提醒一起跳过了。现在真目录走原判据（可拦），软链看目标仓
-  有没有未提交的 `.learnings` 改动 —— 有就提醒去那边提交，**不拦本仓提交**。
+- **`stderr` 不再被算成「有进展」**：它只进日志，不再刷新活动时间戳。此前一个吐着警告但永不返回的工具会被当成「一直在动」，把判卡与超时一起架空。
+- **并行工具时 footer 不再显示「思考中」**：正在跑的工具名与它自己的时长照常显示。
+- **`subagent_list({ category: "all" })` 不再报「类目不存在」**：与 `subagent_status` 的 `all: true` 对齐。
+- **并行的忙闲判据**：一个工具结束、另一个还在跑时，不再误判卡死，也不再少续一轮命。
+- **首轮流式期间的卡死门控**：只吐流式 token、一轮没完成也没调工具的 run，现在也能判卡死。
+- **内存上限**：`stderr` 4 KB、`messages` 200 条、`stdout` 单行 8 MB；中文报错不再被 64 KB 管道边界切成乱码。
+- **派齐哨兵不再把排队成员报成「从未启动」**：后台 parallel 也走并发池，派 8 个时后 6 个在 60 秒那刻还没起来，原先会被全部误报。
+- **软链 `.learnings` 仓的沉淀提醒补回**：真目录走原判据，软链只看目标仓有没有未提交的沉淀改动 —— 提醒，但不拦本仓提交。
 
 ### 补记（0.2.0 已合入但 CHANGELOG 漏写）
 
