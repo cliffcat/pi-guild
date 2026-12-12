@@ -441,8 +441,8 @@ const MUTANTS: Mutant[] = [
 		id: "M259d",
 		file: "index.ts",
 		why: "D3b footer 调用处丢字段 → render 内部全对、footer 照样印「思考中」（M258t 守不住调用处）",
-		from: "const focus = statusFocus(runningRuns, stuckOf, formatElapsed);",
-		to: "const focus = statusFocus(runningRuns.map((x: any) => ({ ...x, inflightTools: undefined })), stuckOf, formatElapsed);",
+		from: "runningRuns.length ? statusFocus(runningRuns, stuckOf, formatElapsed) : undefined,",
+		to: "runningRuns.length ? statusFocus(runningRuns.map((x: any) => ({ ...x, inflightTools: undefined })), stuckOf, formatElapsed) : undefined,",
 	},
 	{
 		id: "M259e",
@@ -483,8 +483,8 @@ const MUTANTS: Mutant[] = [
 		id: "M259j",
 		file: "notify.ts",
 		why: "播报成功不留言 → 「跨端播报」判据只剩失败日志（notify-channel），成功投递永远无法确认；而成功是常态、失败是例外，静默的正是绝大多数",
-		from: "\t\t\tkind: \"notify.attempt\",",
-		to: "\t\t\tkind: \"notify.failed\",",
+		from: "\t\t\tkind: \"notify.attempt\",\n\t\t\tactor: \"subagent\",\n\t\t\ttarget: channel,",
+		to: "\t\t\tkind: \"notify.failed\",\n\t\t\tactor: \"subagent\",\n\t\t\ttarget: channel,",
 	},
 	{
 		id: "M259k",

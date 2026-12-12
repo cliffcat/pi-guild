@@ -1016,9 +1016,16 @@ describe("观察期判据的可观测性（origin / mode / notify）", () => {
 		const end = notifySrc.indexOf("/** 批次汇总文案", at);
 		expect(end).toBeGreaterThan(at);
 		const body = notifySrc.slice(at, end);
-		expect(body).toContain('kind: "notify.attempt"');
-		// 成功分支（res?.ok 为真）必须走到留痕，不能只在失败里记
-		expect(body.indexOf('kind: "notify.attempt"')).toBeLessThan(body.indexOf("if (!res?.ok)"));
+		// **两条路都要留痕**：terminal（桌面通知，默认渠道）与 spool（跨端）。
+		// 只留一条的话，另一个渠道的成功投递仍然答不出「发出去没」——
+		// 2026-12-12 的发布评审就是靠计数 2 抓到这个缺口的，只 toContain 抓不住。
+		expect(body.match(/kind: "notify\.attempt"/g)?.length).toBe(2);
+		// spool 那条的成功分支必须走到留痕，不能只在失败里记
+		const spoolAt = body.indexOf("const res = sender?.sendToChannel");
+		expect(spoolAt).toBeGreaterThan(0);
+		const feedAt = body.indexOf('kind: "notify.attempt"', spoolAt);
+		expect(feedAt).toBeGreaterThan(spoolAt);
+		expect(feedAt).toBeLessThan(body.indexOf("if (!res?.ok)"));
 		// 必须带 runId：观察期判据是拿它与 run.stuck（带 runId）join，「告警送到没」才答得出
 		expect(body).toContain("runId: runIds[0]");
 		expect(notifySrc).toContain("results.map((r) => r.sessionId)");
