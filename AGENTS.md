@@ -40,6 +40,12 @@
 5. **验证前先问「我跑的是新代码吗」。** 进程启动时间早于文件 mtime = 跑的是旧版。
 6. **写或改扩展前对照官方契约** —— pi 安装目录下的 `docs/extensions.md`，核心是「Follow the extension contracts」。三条最容易踩：闸类 handler 无法判定时要 fail closed；行为不许依赖渲染（`!ctx.hasUI` 只能拒真正需要交互的那个工具，拒整族会让 `pi -p` / JSON 模式全失能）；`session_shutdown` 要幂等清理（取消 / `/reload` / 会话替换 / 退出收敛到同一条路径）。本仓的对齐状态与有意偏离见本节后面的「与官方扩展契约的关系」。
 
+## 推送前
+
+**推之前逐条看要推什么。** `git log --oneline origin/main..HEAD` 打出来的必须是清单，不是数字 —— 同一个仓常有别的会话 / 子 agent 在干活，它们的提交会在这几分钟里落进 `main`。只数条数（「待推 23 个」）等于把没验过、也不属于本批的东西推上公开仓。
+
+确认三件事再推：①清单里每一条都是本批的（不是就停下来查它是谁、验没验过）；②HEAD 是本批的最后一个提交（不是就说明别人插在后面）；③`bun test` / `typecheck-gate` / `check-docs` 跑的是**当前 HEAD**，不是合并前那个。
+
 ## 界面文案与对外产物
 
 1. **给用户看的文案一律三语，默认中文。** 写法固定为 `t(简体, 繁體, English)`（`extensions/subagent/lang.ts`），语言由 `PI_SUBAGENT_LANG=zh|zh-Hant|en` 选，非法值落回 `zh`。不引 i18n 库、不做资源文件、不做 locale 探测与复数规则 —— 这一层要的是「确定」，不是「能无限扩展」。
