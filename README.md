@@ -223,6 +223,8 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 
 `PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. Background dispatches get `max - 1` of those slots (one is kept for foreground, so dispatching 4 background tasks rejects the 4th rather than locking the session out for up to 85 minutes). By default `PI_SUBAGENT_OVERFLOW=0`, so a layer caps at **4** children (depth 2 worst case: `4 + 4×4 = 20` processes). If you opt in to `PI_SUBAGENT_OVERFLOW=4`, per layer it's `4 + 4 = 8`, and depth 2 worst case becomes `8 + 8×8 = 72` processes (~14 GB median, ~45 GB peak) — do that only on a machine with headroom. `PI_SUBAGENT_MAX_DEPTH=1` caps a layer at its own limit.
 
+The default of **4 was calibrated on an 8-core / 16 GB Apple Silicon machine** — dispatching 4 at once once pushed load past 7 and froze the terminal. That number is a floor for weak hardware, not a recommendation for strong hardware: on a box with more cores and more RAM, raising it is the intended move (`PI_SUBAGENT_MAX_CHILDREN=8`). It does not auto-detect: macOS reports no usable free-memory figure, so any automatic guess would be as arbitrary as the constant.
+
 ## Module map
 
 One file, one job; arrows are the **only** allowed import directions.
