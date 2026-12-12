@@ -117,7 +117,7 @@ You are a reviewer. ...
 
 ## Scope
 
-**Registered per channel, hidden when empty.** Each team declares `channels` in `agents/index.json` (`terminal`, `voice`, or both); a session only sees teams whose `channels` include its `PI_TASK_ORIGIN` (default `terminal`). If nothing is visible on a channel, the `subagent*` tools aren't registered at all — a half-visible tool family is worse than none. Filtering is by `PI_TASK_ORIGIN`, **not** `PI_CHANNEL`: the latter has four values (`voice` / `terminal` / `feishu` / `wechat`) and would hide the chat-bridge teams. A role filtered out by channel is named back by the dispatch precheck, the single-agent path and `subagent_list`, so a channel mismatch never reads as a broken index.
+**Registered per channel, hidden when empty.** Each team declares `channels` in `agents/index.json` (`terminal`, `voice`, `mobile`, or any combination); a session only sees teams whose `channels` include its `PI_TASK_ORIGIN` (default `terminal`). If nothing is visible on a channel, the `subagent*` tools aren't registered at all — a half-visible tool family is worse than none. Filtering is by `PI_TASK_ORIGIN`, **not** `PI_CHANNEL`: the latter has four values (`voice` / `terminal` / `feishu` / `wechat`) and would hide the chat-bridge teams. A role filtered out by channel is named back by the dispatch precheck, the single-agent path and `subagent_list`, so a channel mismatch never reads as a broken index.
 
 ## Tools and model: inherited from pi
 

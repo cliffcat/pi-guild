@@ -13,7 +13,8 @@
       "lead": "pi-dev-team-lead",
       "channels": [
         "terminal",
-        "voice"
+        "voice",
+        "mobile"
       ],
       "alias": "原生开发"
     },
@@ -31,7 +32,8 @@
       "lead": "gstack-lead",
       "channels": [
         "terminal",
-        "voice"
+        "voice",
+        "mobile"
       ],
       "alias": "质量审查"
     }

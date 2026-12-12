@@ -67,7 +67,8 @@ export interface TeamMeta {
 	/** 团队主理人的角色名（agents/<team>/ 下的文件名，不含 .md） */
 	lead?: string;
 	/**
-	 * 该团队在哪些渠道可见（对照 `PI_TASK_ORIGIN`，如 terminal / voice）。
+	 * 该团队在哪些渠道可见（对照 `PI_TASK_ORIGIN`，如 terminal / voice / mobile）。
+	 * 三者都对不上时整族工具不注册 —— 网关派活设的是 `mobile`，漏了它语音端会连入口都没有。
 	 * 不写 = 所有渠道可见（向后兼容）。
 	 */
 	channels?: string[];
