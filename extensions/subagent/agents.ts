@@ -513,8 +513,8 @@ export function currentOrigin(): string {
 /**
  * 按 `PI_TASK_ORIGIN` 过滤角色。origin 缺省为 terminal。
  *
- * 绝不能拿 `PI_CHANNEL` 兜底：它除了 voice / terminal 还有 feishu / wechat
- * （飞书桥、微信桥在跑），拿它兜底会把两个桥的团队全滤光。
+ * 绝不能拿 `PI_CHANNEL` 兜底：它除了 voice / terminal 还有 feishu / wechat / mobile
+ * （飞书桥、微信桥、网关在跑），拿它兜底会把它们全滤光。
  *
  * 未声明 channels 的团队与顶层角色一律保留（fail-open，向后兼容）；
  * 团队的默认可见会打一条 warn，让「忘了声明」和「有意全渠道可见」分得开。

@@ -8,8 +8,11 @@
 |---|---|---|
 | 飞书桥（你的桥脚本） | `feishu` | 常驻 |
 | 微信桥（你的桥脚本） | `wechat` | 常驻 |
+| 网关（手机端 / 云电脑） | `mobile` | 常驻 |
 
 若写成 `PI_TASK_ORIGIN || PI_CHANNEL || "terminal"`，两个桥的 origin 就成了 `feishu` / `wechat`，索引里标 `["terminal"]` 的团队**全被滤掉**。
+
+**同一个坑反向也成立**：`channels` 漏写 `mobile` 时，网关派活（`PI_TASK_ORIGIN=mobile`）会连**整族工具都不注册**（`shouldRegisterTools(0)` 为假）—— 表现是「扩展好像没装」，比返回 Unknown agent 更难查。2026-12-12 实测：25 个团队 `channels` 全是 `["terminal","voice"]`，语音端切网关后派活入口直接消失。
 
 **症状**：`subagent` 返回 `Unknown agent: "x" … Available: none`，`subagent_list` 返回「没有匹配的团队。」——像团队不存在，实际是被过滤光。
 

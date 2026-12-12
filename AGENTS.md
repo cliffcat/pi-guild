@@ -94,7 +94,7 @@ bun run usage                 # 角色使用率：区分真活与探针，看哪
 - 团队 = `agents/<team>/` 一层子目录，扫描器只下潜一层。
 - 覆盖粒度是**角色**（`team/name`），不是团队。混合来源的团队会打 warn。
 - 团队自带 `skills/` 跟着角色文件走，派该团队成员时自动 `--skill` 挂载，不要注册成 pi 的全局 skills。
-- `channels` 决定团队在哪个端可见（`terminal` / `voice`）。判据是 `PI_TASK_ORIGIN`，**不是** `PI_CHANNEL`（后者四个值，会把飞书/微信桥一起藏掉）。
+- `channels` 决定团队在哪个端可见（`terminal` / `voice` / `mobile`）。判据是 `PI_TASK_ORIGIN`，**不是** `PI_CHANNEL`（后者五个值，会把飞书/微信桥一起藏掉）；漏写 `mobile` 的后果是**整族工具不注册**（网关派活的 origin 就是 `mobile`）。
 
 ## 发布
 
