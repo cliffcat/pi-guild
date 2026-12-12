@@ -17,6 +17,7 @@ import { seqOf } from "./board.ts";
 import type { RunStatus } from "./runs.ts";
 import { type SingleResult, type SubagentDetails, type UsageStats, formatMillis, getFinalOutput, isFailedResult } from "./result.ts";
 import { formatReadLineRange } from "@earendil-works/pi-coding-agent";
+import { t } from "./lang.ts";
 
 export function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -82,12 +83,17 @@ export function finishLine(results: SingleResult[]): string {
 	if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
 	const done = results.filter((r) => r.exitCode !== -1);
 	const failed = done.filter(isFailedResult).length;
-	const label = failed === 0 ? "完成" : failed === done.length ? "失败" : `${failed}/${done.length} 失败`;
+	const label =
+		failed === 0
+			? t("完成", "完成", "done")
+			: failed === done.length
+				? t("失败", "失敗", "failed")
+				: t(`${failed}/${done.length} 失败`, `${failed}/${done.length} 失敗`, `${failed}/${done.length} failed`);
 	const d = new Date(end);
 	const clock = [d.getHours(), d.getMinutes(), d.getSeconds()]
 		.map((n) => String(n).padStart(2, "0"))
 		.join(":");
-	return `${clock} ${label} · 用时 ${formatMillis(end - start)}`;
+	return `${clock} ${label} · ${t("耗时", "耗時", "took")} ${formatMillis(end - start)}`;
 }
 
 
@@ -224,7 +230,7 @@ export function renderSubagentCall(args, theme, _context) {
 					const step = args.chain[i];
 					// 并行步没有 task/agent，用成员数与角色名单代替（早先这里直接 .replace 会抛 TypeError）
 					const stepLabel = step.tasks
-						? `${step.tasks.length} 并发 (${step.tasks.map((t) => t.agent).join(", ")})`
+						? `${step.tasks.length} ${t("并发", "並行", "in parallel")} (${step.tasks.map((task) => task.agent).join(", ")})`
 						: String(step.agent ?? "?");
 					const cleanTask = (step.task ?? "").replace(/\{previous\}/g, "").trim();
 					const preview = cleanTask.length > 40 ? `${cleanTask.slice(0, 40)}...` : cleanTask;
@@ -270,7 +276,9 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 			const mdTheme = getMarkdownTheme();
 			// 后台派活的占位结果永远 exitCode=-1，不能被念成「running...」——
 			// 它不会变，只会等一条新消息把结果推回来。
-			const backgroundLabel = details.background ? "(已派出，完成时会主动推回结果)" : "(running...)";
+			const backgroundLabel = details.background
+				? t("（已派出，完成时会主动推回结果）", "（已派出，完成時會主動推回結果）", "(dispatched; result arrives later)")
+				: "(running...)";
 			// P5 的第三处口径：**排队中的成员也不能被念成 running**。
 			// 标题那行改了、这里没改的那一版，实测界面上并排出现
 			// 「0 running, 2 排队」与两行「(running...)」—— 自相矛盾。
@@ -282,7 +290,7 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 					2,
 					// background 优先：它的占位不会更新，说「排队中」等于说「没起来」
 					r.exitCode === -1 && r.queued && !details.background
-						? "(排队中，等前面的让出并发槽)"
+						? t("（排队中，等前面的让出并发槽）", "（排隊中，等前面的讓出並行槽）", "(queued; waiting for a slot)")
 						: backgroundLabel,
 				);
 
@@ -483,12 +491,16 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 				// 不单独说这句的话，用户看到的是 `0/1 tasks`（像失败）或
 				// 「已派出」（像从没开始过）。
 				const status = details.preempted
-					? `用户插话，已转后台（${successCount + failCount} 完成 / ${placeholders} 在跑，剩余会推回）`
+					? t(
+							`用户发消息，已转后台（${successCount + failCount} 完成 / ${placeholders} 运行中，剩余会推回）`,
+							`使用者傳訊，已轉後台（${successCount + failCount} 完成 / ${placeholders} 執行中，剩餘會推回）`,
+							`preempted by user message; moved to background (${successCount + failCount} done / ${placeholders} running, rest arrives later)`,
+						)
 					: isPending
-						? `已派出 ${placeholders} 个，完成时自动推回`
+						? t(`已派出 ${placeholders} 个，完成时自动推回`, `已派出 ${placeholders} 個，完成時自動推回`, `${placeholders} dispatched; results arrive later`)
 						: isRunning
 							? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +
-								(queuedCount > 0 ? `, ${queuedCount} 排队` : "")
+								(queuedCount > 0 ? t(`, ${queuedCount} 排队`, `, ${queuedCount} 排隊`, `, ${queuedCount} queued`) : "")
 							: `${successCount}/${details.results.length} tasks`;
 
 				if (expanded && !isRunning) {
@@ -558,7 +570,10 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 									? theme.fg("error", "✗")
 									: theme.fg("success", "✓");
 					const displayItems = getDisplayItems(r.messages);
-					const queuedTag = r.exitCode === -1 && r.queued && !details.background ? theme.fg("muted", " · 排队") : "";
+					const queuedTag =
+						r.exitCode === -1 && r.queued && !details.background
+							? theme.fg("muted", t(" · 排队", " · 排隊", " · queued"))
+							: "";
 					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}${queuedTag}`;
 					// 折叠视图也要能看出挂在哪：一行原因，不是只有个 ✗
 					if (isFailedResult(r)) {
@@ -885,7 +900,7 @@ export function statusFocus(
 	// 而不是 length —— 中文与全角字符占 2 列，用 length 会把整段挤歪。
 	const name = truncateToWidth(displayAgent, maxAgentCols, "…");
 	if (stuckOne) {
-		return `${colored(displayAgent, STUCK_GLYPH)} ${name} 卡 ${formatElapsed(stuckOf.get(stuckOne.sessionId)!.idleMs)}`;
+		return `${colored(displayAgent, STUCK_GLYPH)} ${name} ${t("卡", "卡", "stuck")} ${formatElapsed(stuckOf.get(stuckOne.sessionId)!.idleMs)}`;
 	}
 	// `runningToolOf` 为空（`lastTool` 空、也没有在跑的 `inflightTools`）有**三种**含义：
 	// 真冷启动（子进程还没吐过任何东西）、首轮模型正在生成（事件已在流，但 turns 还没 ++）、
@@ -903,10 +918,10 @@ export function statusFocus(
 	const tail = tool
 		? `${tool.name}${toolFor}`
 		: pick.turns > 0
-			? `思考中 ${pick.turns}轮`
+			? t(`思考中 ${pick.turns} 轮`, `思考中 ${pick.turns} 輪`, `thinking, turn ${pick.turns}`)
 			: heard
-				? "思考中"
-				: "启动中";
+				? t("思考中", "思考中", "thinking")
+				: t("启动中", "啟動中", "starting");
 	// 档位只在**单跑**焦点态显示：并行态各成员档位可能不同，焦点段只装得下一条，
 	// 挑一个印出来等于给整批贴错标签。
 	const lv = running.length === 1 && pick.thinkingLevel ? ` ${pick.thinkingLevel}` : "";

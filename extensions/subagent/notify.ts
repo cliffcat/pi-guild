@@ -11,6 +11,7 @@ import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { type SingleResult, isFailedResult } from "./result.ts";
 import { logMechanismError, peekMechanismErrors, redactForContext, takeDroppedCount, takeMechanismErrors } from "./errlog.ts";
 import { appendFeed, makeFeedEntry } from "./feed.ts";
+import { t } from "./lang.ts";
 
 /** osascript / afplay 都是 macOS 专属。非 macOS 不发系统通知，但派活照常。 */
 const CAN_NOTIFY = process.platform === "darwin";
@@ -58,10 +59,11 @@ export function escapeAppleScript(s: string): string {
 export type NotifyKind = "done" | "recovered" | "failed";
 
 /** 三态三声：失败低沉、恢复轻快、一次成功清脆。听一耳朵就知道是哪档。 */
-export const NOTIFY_STYLE: Record<NotifyKind, { title: string; sound: string }> = {
-	done: { title: "pi 子任务 · 完成", sound: "Glass" },
-	recovered: { title: "pi 子任务 · 恢复", sound: "Ping" },
-	failed: { title: "pi 子任务 · 失败", sound: "Basso" },
+// 标题是 [简体, 繁體, english]：语言按调用点读，所以拆元组传给 `t()`，不能在模块级定成一个串。
+export const NOTIFY_STYLE: Record<NotifyKind, { title: [string, string, string]; sound: string }> = {
+	done: { title: ["pi 子任务 · 完成", "pi 子任務 · 完成", "pi subagent · done"], sound: "Glass" },
+	recovered: { title: ["pi 子任务 · 续跑", "pi 子任務 · 續跑", "pi subagent · recovered"], sound: "Ping" },
+	failed: { title: ["pi 子任务 · 失败", "pi 子任務 · 失敗", "pi subagent · failed"], sound: "Basso" },
 };
 
 export async function pushDesktopNotification(text: string, kind: NotifyKind): Promise<boolean> {
@@ -69,10 +71,11 @@ export async function pushDesktopNotification(text: string, kind: NotifyKind): P
 	// 先截断再转义：反过来的话 slice 可能切在 `\\"` 中间，整句 AppleScript 语法错误。
 	const body = escapeAppleScript(text.replace(/\s*\n\s*/g, " · ").slice(0, 240));
 	const { title, sound } = NOTIFY_STYLE[kind];
+	const heading = t(...title);
 	// 声音走 afplay 单独播，不挂在通知上：macOS 26 起 osascript 的 `sound name`
 	// 经常被静默忽略（横幅出来但没声），而 afplay 与通知权限无关，一定响。
 	playSound(sound);
-	const script = `display notification "${body}" with title "${title}"`;
+	const script = `display notification "${body}" with title "${heading}"`;
 	// 不用 detached：osascript 只需 0.12s，同步等它投递完再返回。
 	// 扔到后台时会被系统延迟调度（Script Editor 冷启动），通知比状态栏还晚。
 	return await new Promise<boolean>((resolve) => {
@@ -162,14 +165,24 @@ export function buildPushText(results: SingleResult[], mode: "critical" | "all",
 	const failed = results.filter(isFailedResult);
 	const ok = total - failed.length;
 	const rows = results.map((r) => {
-		if (!isFailedResult(r)) return `· ${r.agent} 完成 ${r.usage.turns} 轮`;
-		const why = r.stopReason === "timeout" ? "超时" : r.stopReason === "aborted" ? "中断" : "失败";
+		if (!isFailedResult(r))
+			return t(`· ${r.agent} 完成，${r.usage.turns} 轮`, `· ${r.agent} 完成，${r.usage.turns} 輪`, `· ${r.agent} done after ${r.usage.turns} turn(s)`);
+		const why =
+			r.stopReason === "timeout"
+				? t("超时", "逾時", "timed out")
+				: r.stopReason === "aborted"
+					? t("中断", "中斷", "aborted")
+					: t("失败", "失敗", "failed");
 		const step = r.lastTool ? ` @ ${r.lastTool}` : "";
-		return `· ${r.agent} ${why}${step} ${r.usage.turns} 轮`;
+		return t(`· ${r.agent} ${why}${step}，${r.usage.turns} 轮`, `· ${r.agent} ${why}${step}，${r.usage.turns} 輪`, `· ${r.agent} ${why}${step}, ${r.usage.turns} turn(s)`);
 	});
 	const head = failed.length
-		? `子任务 ${ok}/${total} 完成，${failed.length} 个未完成`
-		: `子任务 ${ok}/${total} 全部完成`;
+		? t(
+				`子任务 ${ok}/${total} 完成，${failed.length} 个未完成`,
+				`子任務 ${ok}/${total} 完成，${failed.length} 個未完成`,
+				`subagents ${ok}/${total} done, ${failed.length} not done`,
+			)
+		: t(`子任务 ${ok}/${total} 全部完成`, `子任務 ${ok}/${total} 全部完成`, `subagents ${ok}/${total} done`);
 	// critical 只报未完成的，all 报全部
 	const body = mode === "critical" ? rows.filter((_, i) => isFailedResult(results[i])) : rows;
 	// 配错（roleModels / modelBaseline）在成功的任务上也要看得见 —— 后台模式的回投

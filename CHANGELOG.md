@@ -4,18 +4,26 @@
 
 ## [Unreleased]
 
-### Changed
-
-- **后台派活上限独立一档**（D5，2026-12-10；公子拍板选 B）：`ChildSlots.acquire(kind)` 分前台/后台两个计数，后台最多 `MAX_CHILDREN - 1`（默认 3），总预算不变、永远给前台留一格。此前 parallel >1 默认后台，派 4 个后台任务就锁死整个会话最长 85 分钟，而五个 subagent 工具里没有 kill —— 主 agent 侧无出口。kind 在 acquire 那一刻定死，被抢占的前台批次**仍算前台**（不做跨池转移）。`subagent_status` 多印一项「后台 x/3」，后台额度满时的错误文案点明是哪一档（旧文案说「已达上限 4」会误导）。**后台永远不借溢出槽**（3 后台 + 1 前台时 `slotsUsed` 已到总数，借了就把保留位吃光）；**派活回执**改用 `backgroundSlotsNote` 分开说「后台额度」与「并发」——超额时明说会被拒，不再是「都会起来，不会失败」。工具描述与 README 同步写出这个限制。
-
 ### Added
+
+- **界面语言可切：默认中文，可选繁體 / English**（`PI_SUBAGENT_LANG`，2026-12-12）：宿主 pi 的 UI 是英文，而状态栏、结果摘要、桌面通知原本硬编码中文，外部用户装上去是中英混排。改法刻意**不做 i18n**：不引库、不做资源文件、不做 locale 探测、不做复数/日期规则 —— 只加一个 `lang.ts`（29 行，`t(简体, 繁體, english)` + `lang()`），取值只认 `zh` / `zh-Hant` / `en` 三个字面量，其余（`zh-CN` / `zh_TW` / `en-US` / 大写）一律落回 `zh`。
+  - **语言读在调用点**（`t()` 函数体内），不是模块级 `const` —— 现有 11 个 `PI_SUBAGENT_*` 里只有 `MAX_DEPTH` / `MAX_CHILDREN` 那批「进程级不变量」才在模块级读，显示语言是偏好；同 `overflowLimit()` 的先例。副作用是改 env 不用重启进程，测试可在同一进程内切语言。
+  - **范围只有「屏幕上看得到」那层**：footer 计数（`index.ts`）+ 状态焦点 / 结束行 / 派活头 / 折叠行（`render.ts`）+ 通知标题与批次汇总（`notify.ts`），共 25 处。`subagent_status` 明细块、诊断类（`osascript` 不可用 / 通道未送达 / 机制错误）、`channel-sender` 跨端分支**不翻** —— 后两类的用户本来就没有 `channel-sender.mjs`，翻了是纯自用成本。模型侧工具描述与错误消息（约 200 条）也不在本次范围。
+  - **子进程不显式继承**：`childEnv` 已经 `...base` 全量展开，多写一行等于声称子进程行为依赖它 —— 而它只在父进程的 TUI 里渲染。
+  - **三语措辞按三方独立评审（翻译 / 英文母语 / 术语一致性）改过一轮**：繁體「並發」→「並行」（繁中「並發」是并发症）、简体「用时」对齐「耗时」；英文 `pushed back` → `arrives later`（英文里 push back 是「反驳」）、`timeout` → `timed out`、`2 parallel` → `2 in parallel`、`{n} failed` → `{n} not done`（该数是 `isFailedResult` 的结果，含 timeout/aborted，与中文「未完成」外延一致）、`done in {n} turns` → `done after {n} turn(s)`（原来 1 轮会印 `1 turns`）。术语统一：在跑一律「运行中 / 執行中 / running」，续跑成功一律「续跑 / 續跑 / recovered」。中文排版：全角括号、数字与量词之间留空格。
+  - 断言：`tests/render.test.ts` 三条 + `tests/notify.test.ts` 两条，全部测**性质**（有没有汉字、非法值是否落回简体、EN 会不会把 footer 撑爆），不断言「期望英文串是什么」——后者是把新文案抄进测试，同义反复。默认中文路径下 197 处既有中文断言**零改动**，全部继续绿。
 
 - **派活的渠道与运行面留痕**（观察期判据可观测性，2026-12-11）：`docs/待办.md` 的观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。动手前三角色评估（planner / architect-reviewer / verifier）定方向，动手后三角色对抗复检（reviewer / gstack-investigator / doc-auditor）改掉了四个真问题，落成零 schema 改动的两处 feed：
   - `dispatch.context`（`index.ts` 的 `run.start` 落点旁）：`origin=<渠道> mode=<tui|rpc|json|print>`。**记 `mode` 不记 `hasUI`** —— pi 的 `ExtensionContext` 里 `hasUI` 在 TUI 与 RPC 都是 `true`，语音端恰恰落 `true`，和「有没有人看着」正相反；`mode` 信息严格更多，一个字段同时答「语音端派过活吗」与「无 UI 场景跑过吗」。值来自模块级 `currentDispatchContext`，照 `currentParentSessionId` 的先例在三处 `execute` 入口设一次、`runSingleAgentOnce` 读一次存常量（不新增传参链，也不现读 ctx —— `/new` 之后会变）。
-  - `notify.sent`（`notify.ts` 的 `pushSummary` spool 分支）：`channel=… from=… ok=… chars=…`。之前**只有失败记** `notify-channel`，成功是静默路径 —— 而「播报有没有发出去」正是判据问的，且成功是常态。
+  - `notify.attempt`（`notify.ts` 的 `pushSummary` spool 分支）：`channel=… from=… ok=… chars=… runs=…`，带 `runId`。之前**只有失败记** `notify-channel`，成功是静默路径 —— 而「播报有没有发出去」正是判据问的，且成功是常态。
   **`depth` 必须与 `mode` 一起读**（复检抓到的 A 级问题）：子 agent 一律 `--mode json -p` 启动（`agents.ts` 的 `buildChildArgs`），所以 depth≥2 的派活天然是 `mode=json` —— 单看 `mode` 会把「子 agent 派孙 agent」误判成「无 UI 一次性调用」，判据拿到相反结论。`depth=0 且 mode∈{json,print}` 才是真无 UI。
   **复检改掉的另外三处**：①`ctx?.mode ?? "tui"` 的兜底是死代码（`ctx` 不可能 undefined，同函数里 `ctx.cwd` 都没用 `?.`），而且兜底值 `tui` 恰好是判据要否定的那一档 —— 改成 `ctx.mode`；②渠道与运行面从模块级变量搬进 `DispatchDefaults`（模块变量的死穴：后台批次 / 并行的后续成员几分钟后才进 `runSingleAgentOnce`，那会儿早被下一次 `execute` 覆盖；本仓 `DispatchDefaults` 的注释原文就写着「没有模块级全局变量的先例」）；③`notify.sent` 改名 `notify.attempt` 并带 `runId`（`ok=false` 时也叫 sent 语义不对，且没有关联字段就无法与 `run.stuck` join，判据承诺的查法物理上做不到）。
   **没动 `RunRecord`**：三个角色都指向同一条 —— `render.ts` / `result.ts` / `scripts/usage.ts` 里搜 `origin|hasUI|channel` 零命中，今天没有任何消费方；`mergeRunView` 的契约也只覆盖「节流会落后的那几个字段」，静态字段本就是 `{...onDisk}` 透传，加进去反而破坏那条注释。顺带记下两个失真点（未修，属既有行为）：`childEnv` 把 `PI_TASK_ORIGIN` 硬封 `terminal`（`agents.ts:1046`，所以 depth≥2 恒 terminal）、`subagent_continue` 用续跑方的 ctx 建 `dispatchDefaults`（`:5213`）。断言：`tests/wiring.test.ts` 三条；锚点 M259i / M259j。
+
+### Changed
+
+- **后台派活上限独立一档**（D5，2026-12-10）：`ChildSlots.acquire(kind)` 分前台/后台两个计数，后台最多 `MAX_CHILDREN - 1`（默认 3），总预算不变、永远给前台留一格。此前 parallel >1 默认后台，派 4 个后台任务就锁死整个会话最长 85 分钟，而五个 subagent 工具里没有 kill —— 主 agent 侧无出口。kind 在 acquire 那一刻定死，被抢占的前台批次**仍算前台**（不做跨池转移）。`subagent_status` 多印一项「后台 x/3」，后台额度满时的错误文案点明是哪一档（旧文案说「已达上限 4」会误导）。**后台永远不借溢出槽**（3 后台 + 1 前台时 `slotsUsed` 已到总数，借了就把保留位吃光）；**派活回执**改用 `backgroundSlotsNote` 分开说「后台额度」与「并发」——超额时明说会被拒，不再是「都会起来，不会失败」。工具描述与 README 同步写出这个限制。
+
 ### Fixed
 
 - **stderr 被算成「有进展」**（2026-12-11）：`index.ts` 的 stderr 回调里写的是 `touch()`，它无条件刷 `currentResult.lastActivityAt`，而台账 `lastEventTs` 取的就是它 —— 三处判据都读那个值：`stuck.ts` 的 `idleMs`（判卡）、`armTimeout` 的续命、`releaseBoundMs` 的占位档。后果是 `toolCeilingMs`（专为「工具挂死」加的上限）被 stderr 单方面架空：一个吐着警告但永不返回的工具会被当成「一直在动」。而 `runs.ts` 对 `lastEventTs` 的注释本来就写着「stderr 不算：它只 append 进日志，不代表模型在出东西」—— 代码与自己的文档相反。改成 `syncRun()`：自带 `updatedAt: now`，台账新鲜度 / stale 降级 / 双写者闸全不受影响，只是不再伪造「进展」；`heardEvent` 也不再被 stderr 推进（那只服务于「启动中 / 思考中」的分辨）。

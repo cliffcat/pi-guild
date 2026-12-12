@@ -334,7 +334,7 @@ describe("statusFocus：footer 只装一条，得挑对", () => {
 	test("跑过工具、正等模型出下一轮 → 说「思考中」，不能说「启动中」", () => {
 		// lastTool 在 tool_execution_end 就清掉，焦点又总落在刚结束工具的那条 ——
 		// 以前这里全程显示「启动中」，20 分钟的活看起来像一直没起来
-		expect(plain(statusFocus([r({ lastTool: undefined, turns: 3 })], new Map(), el, 16, NOW)!)).toBe("● worker 思考中 3轮");
+		expect(plain(statusFocus([r({ lastTool: undefined, turns: 3 })], new Map(), el, 16, NOW)!)).toBe("● worker 思考中 3 轮");
 	});
 
 	test("首轮还没跑工具，但子进程已经吐过事件 → 也算思考中（启动窗口只有 spawn 那几秒）", () => {
