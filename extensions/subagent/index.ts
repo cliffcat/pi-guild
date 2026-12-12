@@ -387,7 +387,7 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 		// 多个卡住时括号补一句（焦点段只装得下一条）；一个卡住时焦点段已经说了
 		parts.push(
 			stuck > 1
-				? t(`${running} 运行中(${stuck}卡)`, `${running} 執行中(${stuck}卡)`, `${running} running (${stuck} stuck)`)
+				? t(`${running} 运行中（${stuck}卡）`, `${running} 執行中（${stuck}卡）`, `${running} running (${stuck} stuck)`)
 				: t(`${running} 运行中`, `${running} 執行中`, `${running} running`),
 		);
 		// **正在动的证据**：没有它，任务跑 20 分钟期间 footer 是一个像素都不变的常量，
@@ -400,7 +400,7 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 		const recovered = recentlyDone.filter((r) => r.status === "recovered").length;
 		const bad = recentlyDone.filter((r) => r.status === "failed").length;
 		if (done) parts.push(t(`${done} 完成`, `${done} 完成`, `${done} done`));
-		if (recovered) parts.push(t(`${recovered} 恢复`, `${recovered} 恢復`, `${recovered} recovered`));
+		if (recovered) parts.push(t(`${recovered} 续跑`, `${recovered} 續跑`, `${recovered} recovered`));
 		if (bad) parts.push(t(`${bad} 失败`, `${bad} 失敗`, `${bad} failed`));
 	}
 	// pi 的 footer 用空格直接拼各扩展状态（sortedStatuses.join(" ")），

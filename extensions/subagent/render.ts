@@ -93,7 +93,7 @@ export function finishLine(results: SingleResult[]): string {
 	const clock = [d.getHours(), d.getMinutes(), d.getSeconds()]
 		.map((n) => String(n).padStart(2, "0"))
 		.join(":");
-	return `${clock} ${label} · ${t("用时", "耗時", "took")} ${formatMillis(end - start)}`;
+	return `${clock} ${label} · ${t("耗时", "耗時", "took")} ${formatMillis(end - start)}`;
 }
 
 
@@ -230,7 +230,7 @@ export function renderSubagentCall(args, theme, _context) {
 					const step = args.chain[i];
 					// 并行步没有 task/agent，用成员数与角色名单代替（早先这里直接 .replace 会抛 TypeError）
 					const stepLabel = step.tasks
-						? `${step.tasks.length} ${t("并发", "並發", "parallel")} (${step.tasks.map((task) => task.agent).join(", ")})`
+						? `${step.tasks.length} ${t("并发", "並行", "in parallel")} (${step.tasks.map((task) => task.agent).join(", ")})`
 						: String(step.agent ?? "?");
 					const cleanTask = (step.task ?? "").replace(/\{previous\}/g, "").trim();
 					const preview = cleanTask.length > 40 ? `${cleanTask.slice(0, 40)}...` : cleanTask;
@@ -277,7 +277,7 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 			// 后台派活的占位结果永远 exitCode=-1，不能被念成「running...」——
 			// 它不会变，只会等一条新消息把结果推回来。
 			const backgroundLabel = details.background
-				? t("(已派出，完成时会主动推回结果)", "(已派出，完成時會主動推回結果)", "(dispatched; result will be pushed back)")
+				? t("（已派出，完成时会主动推回结果）", "（已派出，完成時會主動推回結果）", "(dispatched; result arrives later)")
 				: "(running...)";
 			// P5 的第三处口径：**排队中的成员也不能被念成 running**。
 			// 标题那行改了、这里没改的那一版，实测界面上并排出现
@@ -290,7 +290,7 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 					2,
 					// background 优先：它的占位不会更新，说「排队中」等于说「没起来」
 					r.exitCode === -1 && r.queued && !details.background
-						? t("(排队中，等前面的让出并发槽)", "(排隊中，等前面的讓出並發槽)", "(queued; waiting for a slot)")
+						? t("（排队中，等前面的让出并发槽）", "（排隊中，等前面的讓出並行槽）", "(queued; waiting for a slot)")
 						: backgroundLabel,
 				);
 
@@ -492,12 +492,12 @@ export function renderSubagentResult(result, { expanded }, theme, _context) {
 				// 「已派出」（像从没开始过）。
 				const status = details.preempted
 					? t(
-							`用户插话，已转后台（${successCount + failCount} 完成 / ${placeholders} 在跑，剩余会推回）`,
-							`使用者插話，已轉後台（${successCount + failCount} 完成 / ${placeholders} 在跑，剩餘會推回）`,
-							`preempted by user message; moved to background (${successCount + failCount} done / ${placeholders} running, rest will be pushed back)`,
+							`用户发消息，已转后台（${successCount + failCount} 完成 / ${placeholders} 运行中，剩余会推回）`,
+							`使用者傳訊，已轉後台（${successCount + failCount} 完成 / ${placeholders} 執行中，剩餘會推回）`,
+							`preempted by user message; moved to background (${successCount + failCount} done / ${placeholders} running, rest arrives later)`,
 						)
 					: isPending
-						? t(`已派出 ${placeholders} 个，完成时自动推回`, `已派出 ${placeholders} 個，完成時自動推回`, `${placeholders} dispatched; results will be pushed back`)
+						? t(`已派出 ${placeholders} 个，完成时自动推回`, `已派出 ${placeholders} 個，完成時自動推回`, `${placeholders} dispatched; results arrive later`)
 						: isRunning
 							? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +
 								(queuedCount > 0 ? t(`, ${queuedCount} 排队`, `, ${queuedCount} 排隊`, `, ${queuedCount} queued`) : "")
@@ -918,7 +918,7 @@ export function statusFocus(
 	const tail = tool
 		? `${tool.name}${toolFor}`
 		: pick.turns > 0
-			? t(`思考中 ${pick.turns}轮`, `思考中 ${pick.turns}輪`, `thinking ${pick.turns} turns`)
+			? t(`思考中 ${pick.turns} 轮`, `思考中 ${pick.turns} 輪`, `thinking, turn ${pick.turns}`)
 			: heard
 				? t("思考中", "思考中", "thinking")
 				: t("启动中", "啟動中", "starting");

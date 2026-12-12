@@ -2,6 +2,8 @@
 
 Agent teams for [pi](https://pi.dev) — subagents you can watch, and rescue when they fail. Most subagent implementations dispatch and forget; this one keeps a **run ledger** per child process, so you can see what each one is doing *while it runs*, read why it failed, and **resume it in its original session** instead of starting over.
 
+All captures below show the **default** UI language (Chinese). Set `PI_SUBAGENT_LANG=en` for English or `zh-Hant` for Traditional Chinese — the status line, result summaries and desktop notifications follow it.
+
 One `subagent_status` call, mid-run — the `◐` row is computed from the ledger while the child is still alive:
 
 ```
@@ -34,11 +36,11 @@ subagent_continue   resume a failed run in its original session
 
 ```bash
 pi install npm:pi-guild
-pi install ./pi-guild                  # 本地源码（不拷贝，改完重开会话即生效）
-pi -e ./pi-guild                       # 一次性试用，不装
+pi install ./pi-guild                  # local source: no copy, reopen the session after edits
+pi -e ./pi-guild                       # one-off, without installing
 ```
 
-> `pi -e` 只加载扩展，**不加载包内 skills**（`/skill:agents-team` 会缺席），而且派出的子进程不带 `-e`，所以子 agent 看不到包内团队。验收一律用 `pi install`。
+> `pi -e` loads the extension only — **bundled skills are not loaded** (`/skill:agents-team` will be missing), and spawned children do not inherit `-e`, so subagents cannot see the packaged teams. Use `pi install` for anything you intend to verify.
 
 ## Upgrade
 
@@ -135,7 +137,7 @@ Shipped read-only roles (`reviewer`, `verifier`, `scout`, `planner`, gstack's `s
 |---|---|
 | `model` | `--model` for this child, inherited by `subagent_continue`. Use it to lift a 60-turn adversarial review instead of writing `model:` into a role that ships. Blank or malformed values are ignored |
 | `thinking` | `--thinking` level, applied whenever you pass it. Omitted, the child inherits the dispatcher's level. Setting only a model does **not** suppress that level |
-| `readOnly` | `--exclude-tools write,edit`. `bash` stays: reviewers and verifiers run `git diff` and the test suite through it. Use it instead of writing "只读，不要改文件" into the task text — prose cannot stop `bash` |
+| `readOnly` | `--exclude-tools write,edit`. `bash` stays: reviewers and verifiers run `git diff` and the test suite through it. Use it instead of writing "read only, do not edit files" into the task text — prose cannot stop `bash` |
 
 > **Note** — `readOnly` and `writeScope` are least-privilege defaults, not sandboxes. `bash` (any redirect or `sed -i`) and every `mcp__*` tool survive; gstack's `qa-lead` gets the `mcp` gateway, and that gateway has **no per-server scope** — it reaches every configured server, including the ones that push code. `readOnly` does travel down the tree: a child dispatched from a read-only run is read-only too and cannot widen itself. What `subagent_status` shows is a ledger field, not a proof: any same-uid process can rewrite it.
 
@@ -144,7 +146,7 @@ Shipped read-only roles (`reviewer`, `verifier`, `scout`, `planner`, gstack's `s
 **Long tasks: use `taskFile`, not a giant `task` string.** Nested escaped quotes (`\"`) are how this breaks: the argument JSON gets truncated mid-string and **the entire tool call fails**, taking every task in the batch with it.
 
 ```js
-subagent({ agent: "reviewer", task: "审查要点：1. \"foo\" 2. ... 2600 chars ..." })  // ✗ long brief inline
+subagent({ agent: "reviewer", task: "Review these points: 1. \"foo\" 2. ... 2600 chars ..." })  // ✗ long brief inline
 subagent({ agent: "reviewer", taskFile: "briefs/review.md" })                      // ✓ write it, pass the path
 ```
 
@@ -171,7 +173,7 @@ subagent({ tasks: [
   { agent: "worker",   task: "Rewire the session store", writeScope: ["src/auth"] },
   { agent: "verifier", task: "Cover the same paths",     writeScope: ["src/auth/login.ts"] },
 ]})
-// 并行批的写范围重叠，已拒绝派活（一个文件都不写）：worker 与 verifier 都要写 src/auth
+// rejected before any file is written: the parallel batch overlaps — worker and verifier both write src/auth
 ```
 
 Overlap means one prefix covers the other at a path boundary: `src/auth` collides with `src/auth/login.ts`, not with `src/authx`. Scopes are anchored to each task's `cwd`, any `..` collapses to "whole repo", and a malformed `writeScope` already in the ledger is treated as "whole repo". Only tasks **inside one concurrent batch** are compared — chain steps run one after another. Across batches the check reads the ledger, so it sees runs written by other pi processes, and refuses a dispatch whose scope overlaps something still running. A task with no `writeScope` is unrestricted, and `subagent_status` marks it `范围: 未声明（无限制）`.

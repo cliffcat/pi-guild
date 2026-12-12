@@ -105,7 +105,7 @@ describe("finishLine — 完成时刻与墙钟", () => {
 			{ finishedAt: T0 + 10 * MIN, elapsedMs: 10 * MIN },
 			{ finishedAt: T0 + 10 * MIN, elapsedMs: 10 * MIN },
 		] as any);
-		expect(out).toContain("用时 10m");
+		expect(out).toContain("耗时 10m");
 		expect(out).not.toContain("30m");
 	});
 
@@ -115,7 +115,7 @@ describe("finishLine — 完成时刻与墙钟", () => {
 			{ finishedAt: T0 + 5 * MIN, elapsedMs: 5 * MIN },
 			{ finishedAt: T0 + 8 * MIN, elapsedMs: 3 * MIN },
 		] as any);
-		expect(out).toContain("用时 8m");
+		expect(out).toContain("耗时 8m");
 	});
 
 	test("完成时刻是本机时钟的 HH:MM:SS", () => {
@@ -123,14 +123,14 @@ describe("finishLine — 完成时刻与墙钟", () => {
 		expect(out).toContain("13:00:00 完成");
 	});
 
-	test("没有 finishedAt（后台占位/未完成）→ 空串，不印「用时 NaNs」", () => {
+	test("没有 finishedAt（后台占位/未完成）→ 空串，不印「耗时 NaNs」", () => {
 		expect(finishLine([] as any)).toBe("");
 		expect(finishLine([{ exitCode: -1 }] as any)).toBe("");
 	});
 
 	test("有 finishedAt 无 elapsedMs → 退化成 0s，不是空串", () => {
 		const out = finishLine([{ finishedAt: T0 }] as any);
-		expect(out).toContain("用时 0s");
+		expect(out).toContain("耗时 0s");
 	});
 
 	test("全部成功说「完成」", () => {
@@ -218,7 +218,7 @@ describe("renderResult — chain 中途不能提前敲定结局", () => {
 		});
 		expect(out).toContain("失败");
 		expect(out).not.toContain("完成");
-		expect(out).toContain("用时");
+		expect(out).toContain("耗时");
 	});
 });
 
@@ -420,7 +420,7 @@ describe("语言开关 —— 默认中文，可切繁體 / English", () => {
 		const en = withLang("en", () => statusFocus(one, new Map(), (ms) => String(ms)))!;
 		const enStuck = withLang("en", () => statusFocus(one, stuckOne, (ms) => String(ms)))!;
 		withLang("en", () => expect(en).not.toMatch(CJK));
-		// 余量 8 列："thinking 2 turns" 比「思考中 2轮」宽，但不许宽到把整行撑变形
+		// 余量 8 列："thinking, turn 2" 比「思考中 2 轮」宽，但不许宽到把整行撑变形
 		expect(cols(en)).toBeLessThanOrEqual(cols(zh) + 8);
 		expect(cols(enStuck)).toBeLessThanOrEqual(cols(zhStuck) + 8);
 	});

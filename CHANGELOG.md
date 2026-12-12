@@ -10,6 +10,7 @@
   - **语言读在调用点**（`t()` 函数体内），不是模块级 `const` —— 现有 11 个 `PI_SUBAGENT_*` 里只有 `MAX_DEPTH` / `MAX_CHILDREN` 那批「进程级不变量」才在模块级读，显示语言是偏好；同 `overflowLimit()` 的先例。副作用是改 env 不用重启进程，测试可在同一进程内切语言。
   - **范围只有「屏幕上看得到」那层**：footer 计数（`index.ts`）+ 状态焦点 / 结束行 / 派活头 / 折叠行（`render.ts`）+ 通知标题与批次汇总（`notify.ts`），共 25 处。`subagent_status` 明细块、诊断类（`osascript` 不可用 / 通道未送达 / 机制错误）、`channel-sender` 跨端分支**不翻** —— 后两类的用户本来就没有 `channel-sender.mjs`，翻了是纯自用成本。模型侧工具描述与错误消息（约 200 条）也不在本次范围。
   - **子进程不显式继承**：`childEnv` 已经 `...base` 全量展开，多写一行等于声称子进程行为依赖它 —— 而它只在父进程的 TUI 里渲染。
+  - **三语措辞按三方独立评审（翻译 / 英文母语 / 术语一致性）改过一轮**：繁體「並發」→「並行」（繁中「並發」是并发症）、简体「用时」对齐「耗时」；英文 `pushed back` → `arrives later`（英文里 push back 是「反驳」）、`timeout` → `timed out`、`2 parallel` → `2 in parallel`、`{n} failed` → `{n} not done`（该数是 `isFailedResult` 的结果，含 timeout/aborted，与中文「未完成」外延一致）、`done in {n} turns` → `done after {n} turn(s)`（原来 1 轮会印 `1 turns`）。术语统一：在跑一律「运行中 / 執行中 / running」，续跑成功一律「续跑 / 續跑 / recovered」。中文排版：全角括号、数字与量词之间留空格。
   - 断言：`tests/render.test.ts` 三条 + `tests/notify.test.ts` 两条，全部测**性质**（有没有汉字、非法值是否落回简体、EN 会不会把 footer 撑爆），不断言「期望英文串是什么」——后者是把新文案抄进测试，同义反复。默认中文路径下 197 处既有中文断言**零改动**，全部继续绿。
 
 ### Changed

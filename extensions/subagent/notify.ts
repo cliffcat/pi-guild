@@ -61,7 +61,7 @@ export type NotifyKind = "done" | "recovered" | "failed";
 // 标题是 [简体, 繁體, english]：语言按调用点读，所以拆元组传给 `t()`，不能在模块级定成一个串。
 export const NOTIFY_STYLE: Record<NotifyKind, { title: [string, string, string]; sound: string }> = {
 	done: { title: ["pi 子任务 · 完成", "pi 子任務 · 完成", "pi subagent · done"], sound: "Glass" },
-	recovered: { title: ["pi 子任务 · 恢复", "pi 子任務 · 恢復", "pi subagent · recovered"], sound: "Ping" },
+	recovered: { title: ["pi 子任务 · 续跑", "pi 子任務 · 續跑", "pi subagent · recovered"], sound: "Ping" },
 	failed: { title: ["pi 子任务 · 失败", "pi 子任務 · 失敗", "pi subagent · failed"], sound: "Basso" },
 };
 
@@ -147,21 +147,21 @@ export function buildPushText(results: SingleResult[], mode: "critical" | "all",
 	const ok = total - failed.length;
 	const rows = results.map((r) => {
 		if (!isFailedResult(r))
-			return t(`· ${r.agent} 完成 ${r.usage.turns} 轮`, `· ${r.agent} 完成 ${r.usage.turns} 輪`, `· ${r.agent} done in ${r.usage.turns} turns`);
+			return t(`· ${r.agent} 完成，${r.usage.turns} 轮`, `· ${r.agent} 完成，${r.usage.turns} 輪`, `· ${r.agent} done after ${r.usage.turns} turn(s)`);
 		const why =
 			r.stopReason === "timeout"
-				? t("超时", "逾時", "timeout")
+				? t("超时", "逾時", "timed out")
 				: r.stopReason === "aborted"
 					? t("中断", "中斷", "aborted")
 					: t("失败", "失敗", "failed");
 		const step = r.lastTool ? ` @ ${r.lastTool}` : "";
-		return t(`· ${r.agent} ${why}${step} ${r.usage.turns} 轮`, `· ${r.agent} ${why}${step} ${r.usage.turns} 輪`, `· ${r.agent} ${why}${step} in ${r.usage.turns} turns`);
+		return t(`· ${r.agent} ${why}${step}，${r.usage.turns} 轮`, `· ${r.agent} ${why}${step}，${r.usage.turns} 輪`, `· ${r.agent} ${why}${step}, ${r.usage.turns} turn(s)`);
 	});
 	const head = failed.length
 		? t(
 				`子任务 ${ok}/${total} 完成，${failed.length} 个未完成`,
 				`子任務 ${ok}/${total} 完成，${failed.length} 個未完成`,
-				`subagents ${ok}/${total} done, ${failed.length} failed`,
+				`subagents ${ok}/${total} done, ${failed.length} not done`,
 			)
 		: t(`子任务 ${ok}/${total} 全部完成`, `子任務 ${ok}/${total} 全部完成`, `subagents ${ok}/${total} done`);
 	// critical 只报未完成的，all 报全部
