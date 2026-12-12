@@ -34,6 +34,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
+import { t } from "./lang.ts";
 import {
 	defaultNotifyMode,
 	maybeNotify,
@@ -384,7 +385,11 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 	const parts: string[] = [];
 	if (running) {
 		// 多个卡住时括号补一句（焦点段只装得下一条）；一个卡住时焦点段已经说了
-		parts.push(stuck > 1 ? `${running} 运行中(${stuck}卡)` : `${running} 运行中`);
+		parts.push(
+			stuck > 1
+				? t(`${running} 运行中(${stuck}卡)`, `${running} 執行中(${stuck}卡)`, `${running} running (${stuck} stuck)`)
+				: t(`${running} 运行中`, `${running} 執行中`, `${running} running`),
+		);
 		// **正在动的证据**：没有它，任务跑 20 分钟期间 footer 是一个像素都不变的常量，
 		// 人抬头三次就把它当底边框永久滤掉。
 		const focus = statusFocus(runningRuns, stuckOf, formatElapsed);
@@ -394,9 +399,9 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 		const done = recentlyDone.filter((r) => r.status === "done").length;
 		const recovered = recentlyDone.filter((r) => r.status === "recovered").length;
 		const bad = recentlyDone.filter((r) => r.status === "failed").length;
-		if (done) parts.push(`${done} 完成`);
-		if (recovered) parts.push(`${recovered} 恢复`);
-		if (bad) parts.push(`${bad} 失败`);
+		if (done) parts.push(t(`${done} 完成`, `${done} 完成`, `${done} done`));
+		if (recovered) parts.push(t(`${recovered} 恢复`, `${recovered} 恢復`, `${recovered} recovered`));
+		if (bad) parts.push(t(`${bad} 失败`, `${bad} 失敗`, `${bad} failed`));
 	}
 	// pi 的 footer 用空格直接拼各扩展状态（sortedStatuses.join(" ")），
 	// 不自己加分隔就会和前面的扩展粘成一句，如「FULL 1 失败」。

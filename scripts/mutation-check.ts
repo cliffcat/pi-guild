@@ -809,8 +809,8 @@ const MUTANTS: Mutant[] = [
 		id: "M58",
 		file: "render.ts",
 		why: "statusFocus 丢掉工具名 → 看不出「在推进」还是「原地转」；或把「模型在出下一轮」误报成「启动中」",
-		from: "\t\t: pick.turns > 0\n\t\t\t? `思考中 ${pick.turns}轮`",
-		to: "\t\t: false\n\t\t\t? `思考中 ${pick.turns}轮`",
+		from: "\t\t: pick.turns > 0\n\t\t\t? t(`思考中 ${pick.turns}轮`, `思考中 ${pick.turns}輪`, `thinking ${pick.turns} turns`)",
+		to: "\t\t: false\n\t\t\t? t(`思考中 ${pick.turns}轮`, `思考中 ${pick.turns}輪`, `thinking ${pick.turns} turns`)",
 	},
 	{
 		id: "M55",
@@ -1146,8 +1146,8 @@ const MUTANTS: Mutant[] = [
 		id: "M89",
 		file: "render.ts",
 		why: "finishLine 永远说「完成」→ 失败轮被印成一次按时交付（和把 401 渲染成绿勾那次同源）",
-		from: 'const label = failed === 0 ? "完成" : failed === done.length ? "失败" : `${failed}/${done.length} 失败`;',
-		to: 'const label = "完成";',
+		from: '\t\t\t\t? t("失败", "失敗", "failed")',
+		to: '\t\t\t\t? t("完成", "完成", "done")',
 	},
 	{
 		id: "M90",
@@ -1160,8 +1160,8 @@ const MUTANTS: Mutant[] = [
 		id: "M91",
 		file: "render.ts",
 		why: "总耗时改成求和 → parallel 并发批次印成成员耗时之和（三个 10 分钟的任务 = 30 分钟）",
-		from: "return `${clock} ${label} · 用时 ${formatMillis(end - start)}`;",
-		to: "return `${clock} ${label} · 用时 ${formatMillis(results.reduce((a, r) => a + (r.elapsedMs ?? 0), 0))}`;",
+		from: 'return `${clock} ${label} · ${t("用时", "耗時", "took")} ${formatMillis(end - start)}`;',
+		to: 'return `${clock} ${label} · ${t("用时", "耗時", "took")} ${formatMillis(results.reduce((a, r) => a + (r.elapsedMs ?? 0), 0))}`;',
 	},
 	{
 		id: "M92",
@@ -1364,7 +1364,7 @@ const MUTANTS: Mutant[] = [
 		id: "M236",
 		file: "render.ts",
 		why: "标题不分开报 running 与 queued → 「4 running」看不出其中 2 个还在排队",
-		from: "\t\t\t\t\t\t\t? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +\n\t\t\t\t\t\t\t\t(queuedCount > 0 ? `, ${queuedCount} 排队` : \"\")",
+		from: "\t\t\t\t\t\t\t? `${successCount + failCount}/${details.results.length} done, ${placeholders - queuedCount} running` +\n\t\t\t\t\t\t\t\t(queuedCount > 0 ? t(`, ${queuedCount} 排队`, `, ${queuedCount} 排隊`, `, ${queuedCount} queued`) : \"\")",
 		to: "\t\t\t\t\t\t\t? `${successCount + failCount}/${details.results.length} done, ${placeholders} running`",
 	},
 	{
@@ -1427,7 +1427,7 @@ const MUTANTS: Mutant[] = [
 		id: "M245",
 		file: "render.ts",
 		why: "排队成员的正文仍写 (running...) → 同一屏里「0 running, 2 排队」与两行 (running...) 自相矛盾（实测截图就是这个形态）",
-		from: '\t\t\t\t\tr.exitCode === -1 && r.queued && !details.background\n\t\t\t\t\t\t? "(\u6392\u961f\u4e2d\uff0c\u7b49\u524d\u9762\u7684\u8ba9\u51fa\u5e76\u53d1\u69fd)"\n\t\t\t\t\t\t: backgroundLabel,',
+		from: '\t\t\t\t\tr.exitCode === -1 && r.queued && !details.background\n\t\t\t\t\t\t? t("(排队中，等前面的让出并发槽)", "(排隊中，等前面的讓出並發槽)", "(queued; waiting for a slot)")\n\t\t\t\t\t\t: backgroundLabel,',
 		to: "\t\t\t\t\tbackgroundLabel,",
 	},
 	{
@@ -1520,6 +1520,13 @@ const MUTANTS: Mutant[] = [
 		why: "queuedSlotsNote 恒返回空串 → 回执只说「已派出 5 个」，主 agent 不知道有 1 个在等，把那 90 秒误判成失败",
 		from: '\tif (count <= concurrency) return "";',
 		to: '\treturn "";',
+	},
+	{
+		id: "M258",
+		file: "lang.ts",
+		why: "语言三元的条件写反（l !== \"en\"）→ 默认中文环境反而输出英文，而「默认路径必须还是中文」那几条断言会红；`en` / `zh-Hant` 两个值也会整体系错位",
+		from: 'return l === "en" ? en : l === "zh-Hant" ? zhHant : zh;',
+		to: 'return l !== "en" ? en : l === "zh-Hant" ? zhHant : zh;',
 	},
 	{
 		id: "M137",

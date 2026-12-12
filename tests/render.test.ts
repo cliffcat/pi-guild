@@ -376,3 +376,52 @@ describe("background 占位不许画成「排队」（回归）", () => {
 		expect(out).not.toContain("排队");
 	});
 });
+
+describe("语言开关 —— 默认中文，可切繁體 / English", () => {
+	const CJK = /[\u4e00-\u9fa5]/;
+	/** 去掉颜色转义再算显示列宽：CJK 占 2 列。 */
+	const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+	const cols = (s: string) => [...strip(s)].reduce((n, c) => n + (/[\u2E80-\uA4CF\uFF00-\uFF60\uFFE0-\uFFE6]/.test(c) ? 2 : 1), 0);
+	const withLang = <T>(v: string | undefined, fn: () => T): T => {
+		const old = process.env.PI_SUBAGENT_LANG;
+		if (v === undefined) delete process.env.PI_SUBAGENT_LANG;
+		else process.env.PI_SUBAGENT_LANG = v;
+		try {
+			return fn();
+		} finally {
+			if (old === undefined) delete process.env.PI_SUBAGENT_LANG;
+			else process.env.PI_SUBAGENT_LANG = old;
+		}
+	};
+	const T0 = new Date(2026, 9, 30, 13, 0, 0).getTime();
+	const ok = [{ finishedAt: T0, elapsedMs: 60_000, exitCode: 0, messages: [] }] as any;
+	const bad = [{ finishedAt: T0, elapsedMs: 60_000, exitCode: 1, messages: [], stopReason: "error" }] as any;
+	const one = [{ agent: "reviewer", turns: 2, sessionId: "sa-1", lastEventTs: 1, updatedAt: 2, heardEvent: true }];
+	const stuckOne = new Map([["sa-1", { stuck: true, idleMs: 300_000 }]]);
+
+	// 三条断言都测**性质**（有没有汉字、会不会挤爆一行），不断言「期望英文串是什么」——
+	// 后者是把新文案抄进测试，同义反复。简繁两条同时打死「EN 值抄成和 zh 一样」与
+	// 「三元写反成 EN ? zh : en」两种变异。
+	test("finishLine：EN 不含汉字，繁體真的换了字（不是与简体同串）", () => {
+		withLang(undefined, () => expect(finishLine(bad)).toContain("失败"));
+		withLang("zh-Hant", () => expect(finishLine(bad)).toContain("失敗"));
+		withLang("en", () => expect(finishLine(ok)).not.toMatch(CJK));
+	});
+
+	test("非法取值一律落回简体（不做 locale 探测）", () => {
+		for (const v of ["zh-CN", "zh_TW", "EN", "en-US", "", "  "]) {
+			withLang(v, () => expect(finishLine(ok)).toContain("完成"));
+		}
+	});
+
+	test("statusFocus：EN 不含汉字，且不比中文那行长出一截（footer 要和别的扩展抢一行）", () => {
+		const zh = statusFocus(one, new Map(), (ms) => String(ms))!;
+		const zhStuck = statusFocus(one, stuckOne, (ms) => String(ms))!;
+		const en = withLang("en", () => statusFocus(one, new Map(), (ms) => String(ms)))!;
+		const enStuck = withLang("en", () => statusFocus(one, stuckOne, (ms) => String(ms)))!;
+		withLang("en", () => expect(en).not.toMatch(CJK));
+		// 余量 8 列："thinking 2 turns" 比「思考中 2轮」宽，但不许宽到把整行撑变形
+		expect(cols(en)).toBeLessThanOrEqual(cols(zh) + 8);
+		expect(cols(enStuck)).toBeLessThanOrEqual(cols(zhStuck) + 8);
+	});
+});

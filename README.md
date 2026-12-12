@@ -28,7 +28,7 @@ subagent_collect    fetch results of background runs
 subagent_continue   resume a failed run in its original session
 ```
 
-**Verified by tests, not claims:** `bun run test` → 1015 passing, 0 failing across 42 files. `bun scripts/mutation-check.ts` injects 268 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 1015 passing, 0 failing across 42 files. `bun scripts/mutation-check.ts` injects 269 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 
@@ -216,6 +216,7 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 | `PI_SUBAGENT_STEER_DIR` | set by extension | Where a child looks for pending instructions. Don't set it yourself |
 | `PI_SUBAGENT_MAX_STEER_TURNS` | `8` | How many instructions one child may receive. `0` = inject nothing |
 | `PI_SUBAGENT_ROLE_MODELS` | `on` | `on` / `no-default` / `off`. `no-default` keeps `roleModels` but skips the per-model default level; `off` ignores the config layer. Unknown values fail open |
+| `PI_SUBAGENT_LANG` | `zh` | UI language for the status line, result summaries and desktop notifications: `zh` / `zh-Hant` / `en`. Any other value (including `zh-CN`, `zh_TW`, `en-US`) falls back to `zh` — no locale detection. Read per call, so changing it needs no restart. Diagnostics and model-facing tool descriptions stay Chinese |
 | `PI_CHANNEL_SENDER` | `~/.pi/agent/channel-sender.mjs` | ESM module exporting `sendToChannel`, used for cross-channel broadcast. Missing module → desktop notification only, dispatching unaffected |
 
 `PI_SUBAGENT_MAX_CHILDREN` is a **per-process** limit; each child is a separate pi process with its own counter. Background dispatches get `max - 1` of those slots (one is kept for foreground, so dispatching 4 background tasks rejects the 4th rather than locking the session out for up to 85 minutes). By default `PI_SUBAGENT_OVERFLOW=0`, so a layer caps at **4** children (depth 2 worst case: `4 + 4×4 = 20` processes). If you opt in to `PI_SUBAGENT_OVERFLOW=4`, per layer it's `4 + 4 = 8`, and depth 2 worst case becomes `8 + 8×8 = 72` processes (~14 GB median, ~45 GB peak) — do that only on a machine with headroom. `PI_SUBAGENT_MAX_DEPTH=1` caps a layer at its own limit.
@@ -239,8 +240,9 @@ overflow.ts  (147)   shouldOverflow / overflowLimit / capacityText  ← zero I/O
 killtarget.ts (53)   kill target by ledger pid + pid-reuse guard  ← zero I/O
 batchdup.ts  (34)   in-batch duplicate role warning  ← zero I/O
 dispatchmode.ts (25) effectiveBackground: parallel default + hasUI guard  ← zero I/O
-notify.ts    (235)   desktop notifications  → result, errlog
-render.ts    (864)   TUI rendering  → result, agents
+lang.ts      (29)     UI language switch: zh / zh-Hant / en, read per call  ← zero I/O
+notify.ts    (248)   desktop notifications  → result, errlog, lang
+render.ts    (960)   TUI rendering  → result, agents, lang
 index.ts     (5024)  dispatch + retry + six tool registrations + wiring  → all
 concurrency.ts (57)  concurrency pool: one failure doesn't lose its siblings' results
 ```
