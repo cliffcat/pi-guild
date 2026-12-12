@@ -473,6 +473,20 @@ const MUTANTS: Mutant[] = [
 		to: "\t\t\t\tcurrentResult.stderr = appendCapped(currentResult.stderr, chunk, STDERR_CAP);\n\t\t\t\ttouch();",
 	},
 	{
+		id: "M259i",
+		file: "index.ts",
+		why: "派活时不记渠道与运行面 → 观察期的「语音端派过活」「无 UI 场景跑过」两条判据永远等不到：台账里没有 origin 也没有 mode，全仓只剩这一条 feed 能答（2026-12-11 三角色评估的共同结论）",
+		from: "\t\t\t\tkind: \"dispatch.context\",",
+		to: "\t\t\t\tkind: \"run.start\",",
+	},
+	{
+		id: "M259j",
+		file: "notify.ts",
+		why: "播报成功不留言 → 「跨端播报」判据只剩失败日志（notify-channel），成功投递永远无法确认；而成功是常态、失败是例外，静默的正是绝大多数",
+		from: "\t\t\tkind: \"notify.sent\",",
+		to: "\t\t\tkind: \"notify.failed\",",
+	},
+	{
 		id: "M258m",
 		file: "index.ts",
 		why: "溢出时先 return 再处理完整行 → 同一块里的 message_end / tool_execution_end 被静默丢掉（评审抓到的 Major）",

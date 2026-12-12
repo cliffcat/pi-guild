@@ -10,6 +10,7 @@ import * as path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { type SingleResult, isFailedResult } from "./result.ts";
 import { logMechanismError, peekMechanismErrors, redactForContext, takeDroppedCount, takeMechanismErrors } from "./errlog.ts";
+import { appendFeed, makeFeedEntry } from "./feed.ts";
 
 /** osascript / afplay 都是 macOS 专属。非 macOS 不发系统通知，但派活照常。 */
 const CAN_NOTIFY = process.platform === "darwin";
@@ -129,6 +130,17 @@ export async function pushSummary(
 	if (from === channel) return; // spool 不允许发给自己
 	const sender = await getChannelSender();
 	const res = sender?.sendToChannel({ from, to: channel, target: "self", text, source: "subagent", silent: true });
+	// **成功也要留痕**。观察期的「跳端播报」判据只能靠这一条：下面那个
+	// `notify-channel` 只在失败时记，成功是静默路径 —— 而「播报到底有没有发出去」
+	// 正是那条判据问的。失败情况记 `ok=false`，比“只有失败才有日志”能分辨的事多。
+	appendFeed(
+		makeFeedEntry({
+			kind: "notify.sent",
+			actor: "subagent",
+			target: channel,
+			summary: `channel=${channel} from=${from} ok=${res?.ok === true} chars=${text.length}`,
+		}),
+	);
 	if (!res?.ok) {
 		logMechanismError("notify-channel", new Error(res?.error ?? "channel-send 不可用"), {
 			detail: { channel, chars: text.length, from },

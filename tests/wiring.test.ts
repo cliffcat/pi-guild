@@ -35,6 +35,7 @@ const renderSrc = fs.readFileSync(
 	"utf-8",
 );
 const runsSrc = fs.readFileSync(path.join(import.meta.dir, "../extensions/subagent/runs.ts"), "utf-8");
+const notifySrc = fs.readFileSync(path.join(import.meta.dir, "../extensions/subagent/notify.ts"), "utf-8");
 
 const count = (needle: string) => indexSrc.split(needle).length - 1;
 
@@ -960,5 +961,39 @@ describe("agent 参数的描述（模型唯一的说明书）", () => {
 		expect(count('a bare role name (e.g. "reviewer")')).toBe(3);
 		expect(count('"team/role" when several teams share that role')).toBe(3);
 		expect(count('"Name of the agent to invoke"')).toBe(0);
+	});
+});
+
+describe("观察期判据的可观测性（origin / mode / notify）", () => {
+	// 2026-12-11：观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。
+	// 逐条对照过 pi 的 ExtensionContext（types.d.ts）：`hasUI` 在 TUI 与 RPC 都是 true，
+	// 语音端恰好落 true，分不出「有没有人在看」；`mode` 是 "tui"|"rpc"|"json"|"print"，
+	// 信息严格更多 —— 语音端 rpc、终端 tui、`pi -p` print/json。所以记 mode 不记 hasUI。
+	test("派活时记下渠道与运行面（否则语音端 / 无 UI 两条判据永远等不到）", () => {
+		expect(indexSrc).toContain('kind: "dispatch.context"');
+		const at = indexSrc.indexOf('kind: "dispatch.context"');
+		const body = indexSrc.slice(at, at + 420);
+		expect(body).toContain("origin");
+		expect(body).toContain("mode");
+	});
+
+	test("派活方的渠道与运行面是进程级常量，照 currentParentSessionId 存模块级（不新增传参链）", () => {
+		expect(indexSrc).toContain("currentDispatchContext");
+		// 每个 execute 入口设一次：三处 currentParentSessionId 赋值都要配套
+		expect(count("currentParentSessionId = ctx?.sessionManager?.getSessionId();")).toBe(3);
+		expect(count("currentDispatchContext = {")).toBe(3);
+		// runSingleAgentOnce 读一次存常量（照 :809 的先例，不现读模块变量）
+		expect(indexSrc).toContain("const dispatchContext = currentDispatchContext;");
+	});
+
+	test("播报成功也要留痕（现在只有失败记 notify-channel，成功是静默路径）", () => {
+		const at = notifySrc.indexOf("export async function pushSummary");
+		expect(at).toBeGreaterThan(0);
+		const end = notifySrc.indexOf("/** 批次汇总文案", at);
+		expect(end).toBeGreaterThan(at);
+		const body = notifySrc.slice(at, end);
+		expect(body).toContain('kind: "notify.sent"');
+		// 成功分支（res?.ok 为真）必须走到留痕，不能只在失败里记
+		expect(body.indexOf('kind: "notify.sent"')).toBeLessThan(body.indexOf("if (!res?.ok)"));
 	});
 });

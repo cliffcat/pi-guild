@@ -8,6 +8,12 @@
 
 - **后台派活上限独立一档**（D5，2026-12-10；公子拍板选 B）：`ChildSlots.acquire(kind)` 分前台/后台两个计数，后台最多 `MAX_CHILDREN - 1`（默认 3），总预算不变、永远给前台留一格。此前 parallel >1 默认后台，派 4 个后台任务就锁死整个会话最长 85 分钟，而五个 subagent 工具里没有 kill —— 主 agent 侧无出口。kind 在 acquire 那一刻定死，被抢占的前台批次**仍算前台**（不做跨池转移）。`subagent_status` 多印一项「后台 x/3」，后台额度满时的错误文案点明是哪一档（旧文案说「已达上限 4」会误导）。**后台永远不借溢出槽**（3 后台 + 1 前台时 `slotsUsed` 已到总数，借了就把保留位吃光）；**派活回执**改用 `backgroundSlotsNote` 分开说「后台额度」与「并发」——超额时明说会被拒，不再是「都会起来，不会失败」。工具描述与 README 同步写出这个限制。
 
+### Added
+
+- **派活的渠道与运行面留痕**（观察期判据可观测性，2026-12-11）：`docs/待办.md` 的观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。三条角色并行评估（planner / architect-reviewer / verifier）结论一致，最后落成零 schema 改动的两处 feed：
+  - `dispatch.context`（`index.ts` 的 `run.start` 落点旁）：`origin=<渠道> mode=<tui|rpc|json|print>`。**记 `mode` 不记 `hasUI`** —— pi 的 `ExtensionContext` 里 `hasUI` 在 TUI 与 RPC 都是 `true`，语音端恰恰落 `true`，和「有没有人看着」正相反；`mode` 信息严格更多，一个字段同时答「语音端派过活吗」与「无 UI 场景跑过吗」。值来自模块级 `currentDispatchContext`，照 `currentParentSessionId` 的先例在三处 `execute` 入口设一次、`runSingleAgentOnce` 读一次存常量（不新增传参链，也不现读 ctx —— `/new` 之后会变）。
+  - `notify.sent`（`notify.ts` 的 `pushSummary` spool 分支）：`channel=… from=… ok=… chars=…`。之前**只有失败记** `notify-channel`，成功是静默路径 —— 而「播报有没有发出去」正是判据问的，且成功是常态。
+  **没动 `RunRecord`**：三个角色都指向同一条 —— `render.ts` / `result.ts` / `scripts/usage.ts` 里搜 `origin|hasUI|channel` 零命中，今天没有任何消费方；`mergeRunView` 的契约也只覆盖「节流会落后的那几个字段」，静态字段本就是 `{...onDisk}` 透传，加进去反而破坏那条注释。顺带记下两个失真点（未修，属既有行为）：`childEnv` 把 `PI_TASK_ORIGIN` 硬封 `terminal`（`agents.ts:1046`，所以 depth≥2 恒 terminal）、`subagent_continue` 用续跑方的 ctx 建 `dispatchDefaults`（`:5213`）。断言：`tests/wiring.test.ts` 三条；锚点 M259i / M259j。
 ### Fixed
 
 - **stderr 被算成「有进展」**（2026-12-11）：`index.ts` 的 stderr 回调里写的是 `touch()`，它无条件刷 `currentResult.lastActivityAt`，而台账 `lastEventTs` 取的就是它 —— 三处判据都读那个值：`stuck.ts` 的 `idleMs`（判卡）、`armTimeout` 的续命、`releaseBoundMs` 的占位档。后果是 `toolCeilingMs`（专为「工具挂死」加的上限）被 stderr 单方面架空：一个吐着警告但永不返回的工具会被当成「一直在动」。而 `runs.ts` 对 `lastEventTs` 的注释本来就写着「stderr 不算：它只 append 进日志，不代表模型在出东西」—— 代码与自己的文档相反。改成 `syncRun()`：自带 `updatedAt: now`，台账新鲜度 / stale 降级 / 双写者闸全不受影响，只是不再伪造「进展」；`heardEvent` 也不再被 stderr 推进（那只服务于「启动中 / 思考中」的分辨）。

@@ -304,6 +304,18 @@ const lastRunWrite = new Map<string, number>();
 let currentParentSessionId: string | undefined;
 
 /**
+ * 派活方的**运行面**与渠道。同 `currentParentSessionId`：一个 pi 进程一个值，
+ * 每个 execute 进来设一次，`runSingleAgentOnce` 读一次存常量。
+ *
+ * **为什么记 `mode` 不记 `hasUI`**：pi 的 `ExtensionContext`
+ * （`dist/core/extensions/types.d.ts:242-245`）里 `hasUI` 在 **TUI 与 RPC 都是 true**
+ * —— 语音端恰恰落 true，与「有没有人看着」正相反。`mode` 是
+ * `"tui" | "rpc" | "json" | "print"`，语音端 rpc、终端 tui、`pi -p` print/json，
+ * 信息严格更多：一个字段同时答「语音端派过活吗」与「无 UI 场景跑过吗」两条判据。
+ */
+let currentDispatchContext: { origin: string; mode: string } = { origin: "terminal", mode: "tui" };
+
+/**
  * 会话正在关闭。**两处都要看它**：
  * - `syncRun` 不许把已写好的终态改回 `running`（2 秒定时器与 stuck 监视器可能比
  *   shutdown 回调活得久 —— 那里只清了 liveProcs，没清 timers）
@@ -807,6 +819,8 @@ async function runSingleAgentOnce(
 	// `subagent` 调用覆盖 —— 老会话里还在跑的后台 run 会被**改标成新会话**：旧会话里
 	// 它凭空消失，新会话里多出一条自己没派过的活。归属是历史事实，不是写时视图。
 	const parentSessionId = currentParentSessionId;
+	// 渠道与运行面也是派活方的量，同一个道理：它是**历史事实**，不是写时视图。
+	const dispatchContext = currentDispatchContext;
 	const sessionId = opts?.sessionId ?? makeSessionId();
 	// 预算也要在**三条早退之前**定好：它们都会写台账，缺这一格就等于
 	// 「一条声明了 45 分钟的派活，看起来从没声明过预算」。
@@ -1331,6 +1345,19 @@ async function runSingleAgentOnce(
 				actor: agentKey(agent),
 				target: sessionId,
 				summary: task,
+				runId: sessionId,
+				batchId: opts?.batchId,
+			}),
+		);
+		// 观察期的两条判据（语音端派过活 / 无 UI 场景跑过）靠这一条活：
+		// 台账里没有 origin 也没有 mode，只能从这里看。单独一条事件而不是拼进
+		// `run.start` 的 summary —— 那条是 task 原文，拼进去会被当成任务描述。
+		appendFeed(
+			makeFeedEntry({
+				kind: "dispatch.context",
+				actor: agentKey(agent),
+				target: sessionId,
+				summary: `origin=${dispatchContext.origin} mode=${dispatchContext.mode}`,
 				runId: sessionId,
 				batchId: opts?.batchId,
 			}),
@@ -4446,6 +4473,9 @@ export default function (pi: ExtensionAPI) {
 			// 台账要记「谁派的这条活」：`subagent_status` 默认只显示本会话 ——
 			// 不记的话新开窗口就会看到上个会话的一百多条历史。
 			currentParentSessionId = ctx?.sessionManager?.getSessionId();
+			// 同一次 execute 里把派活方的渠道与运行面也定下来（供 feed 的 dispatch.context 用）。
+			// 不在 runSingleAgentOnce 里现读 ctx —— 那里没有 ctx，而且 /new 之后值会变。
+			currentDispatchContext = { origin: currentOrigin(), mode: ctx?.mode ?? "tui" };
 			// taskFile 展开**必须在任何登记之前**，尤其早于 `startBackgroundInvocation`：
 			// 里面 `runSubagentInvocation` 是**不 await** 的，它正常 resolve 的 `isError` 结果
 			// 会被 `void task.catch(...)` 当成成功丢掉 —— 互斥拒绝就变成假回执「已后台派出 N 个」，
@@ -5050,6 +5080,9 @@ function categoryHint(index?: AgentIndex): string {
 
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			currentParentSessionId = ctx?.sessionManager?.getSessionId();
+			// 同一次 execute 里把派活方的渠道与运行面也定下来（供 feed 的 dispatch.context 用）。
+			// 不在 runSingleAgentOnce 里现读 ctx —— 那里没有 ctx，而且 /new 之后值会变。
+			currentDispatchContext = { origin: currentOrigin(), mode: ctx?.mode ?? "tui" };
 			const running: TellTarget[] = [...liveRuns.values()]
 				.filter((r) => r.status === "running")
 				.map((r) => ({ sessionId: r.sessionId, agent: r.agent, batchId: r.batchId, startedAt: r.startedAt }));
@@ -5134,6 +5167,9 @@ function categoryHint(index?: AgentIndex): string {
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			currentParentSessionId = ctx?.sessionManager?.getSessionId();
+			// 同一次 execute 里把派活方的渠道与运行面也定下来（供 feed 的 dispatch.context 用）。
+			// 不在 runSingleAgentOnce 里现读 ctx —— 那里没有 ctx，而且 /new 之后值会变。
+			currentDispatchContext = { origin: currentOrigin(), mode: ctx?.mode ?? "tui" };
 			const agentScope: AgentScope = "both";
 			const cwd = path.resolve(ctx.cwd, params.cwd);
 			// 续跑不按来源过滤：终端派的活在这边接着做，凭的是 sessionId + cwd，
