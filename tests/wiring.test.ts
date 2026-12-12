@@ -977,13 +977,22 @@ describe("观察期判据的可观测性（origin / mode / notify）", () => {
 		expect(body).toContain("mode");
 	});
 
-	test("派活方的渠道与运行面是进程级常量，照 currentParentSessionId 存模块级（不新增传参链）", () => {
-		expect(indexSrc).toContain("currentDispatchContext");
-		// 每个 execute 入口设一次：三处 currentParentSessionId 赋值都要配套
-		expect(count("currentParentSessionId = ctx?.sessionManager?.getSessionId();")).toBe(3);
-		expect(count("currentDispatchContext = {")).toBe(3);
-		// runSingleAgentOnce 读一次存常量（照 :809 的先例，不现读模块变量）
-		expect(indexSrc).toContain("const dispatchContext = currentDispatchContext;");
+	test("渠道与运行面随 dispatchDefaults 走，不用模块级变量（两个构造点，一处不落）", () => {
+		// 模块级变量的死穴：后台批次 / 并行的后续成员要几分钟后才进 runSingleAgentOnce，
+		// 那会儿模块变量早被下一次 execute 覆盖了。DispatchDefaults 是函数入参，没有这个窗口。
+		// 2026-12-11 对抗审查（reviewer / gstack-investigator / doc-auditor 三方独立）都指向这条。
+		expect(indexSrc).not.toContain("currentDispatchContext");
+		// 精确计数（不是 >=）：漏掉续跑那个构造点，续跑出来的活就丢了渠道。
+		expect(count("origin: currentOrigin(),")).toBe(2);
+		expect(count("mode: ctx.mode,")).toBe(2);
+		// 值必须来自 dispatchDefaults，不能写死 —— 写死后下列断言就是空的
+		expect(indexSrc).toContain("origin=${dispatchDefaults.origin} mode=${dispatchDefaults.mode}");
+	});
+
+	test("dispatch.context 带 depth：子 agent 一律 --mode json，单看 mode 会把嵌套误判成无 UI", () => {
+		// agents.ts 的 buildChildArgs 给子进程固定 --mode json -p，所以 depth>=2 的派活
+		// 天然 mode=json。不记 depth，「子 agent 派孙 agent」会被读成「无 UI 一次性调用」。
+		expect(indexSrc).toContain('depth=${process.env.PI_SUBAGENT_DEPTH ?? "0"}');
 	});
 
 	test("播报成功也要留痕（现在只有失败记 notify-channel，成功是静默路径）", () => {
@@ -992,8 +1001,11 @@ describe("观察期判据的可观测性（origin / mode / notify）", () => {
 		const end = notifySrc.indexOf("/** 批次汇总文案", at);
 		expect(end).toBeGreaterThan(at);
 		const body = notifySrc.slice(at, end);
-		expect(body).toContain('kind: "notify.sent"');
+		expect(body).toContain('kind: "notify.attempt"');
 		// 成功分支（res?.ok 为真）必须走到留痕，不能只在失败里记
-		expect(body.indexOf('kind: "notify.sent"')).toBeLessThan(body.indexOf("if (!res?.ok)"));
+		expect(body.indexOf('kind: "notify.attempt"')).toBeLessThan(body.indexOf("if (!res?.ok)"));
+		// 必须带 runId：观察期判据是拿它与 run.stuck（带 runId）join，「告警送到没」才答得出
+		expect(body).toContain("runId: runIds[0]");
+		expect(notifySrc).toContain("results.map((r) => r.sessionId)");
 	});
 });

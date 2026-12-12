@@ -483,8 +483,22 @@ const MUTANTS: Mutant[] = [
 		id: "M259j",
 		file: "notify.ts",
 		why: "播报成功不留言 → 「跨端播报」判据只剩失败日志（notify-channel），成功投递永远无法确认；而成功是常态、失败是例外，静默的正是绝大多数",
-		from: "\t\t\tkind: \"notify.sent\",",
+		from: "\t\t\tkind: \"notify.attempt\",",
 		to: "\t\t\tkind: \"notify.failed\",",
+	},
+	{
+		id: "M259k",
+		file: "index.ts",
+		why: "summary 里的渠道与运行面写死 → 三个字段名还在（断言 toContain 照样绿），但记的是常量而不是本次派活的值：观察期判据拿到的是假数据。「字段名在」不等于「值对」，这是本仓反复踩的空断言形态",
+		from: "\t\t\t\tsummary: `origin=${dispatchDefaults.origin} mode=${dispatchDefaults.mode} depth=${process.env.PI_SUBAGENT_DEPTH ?? \"0\"}`,",
+		to: "\t\t\t\tsummary: `origin=terminal mode=tui depth=0`,",
+	},
+	{
+		id: "M259l",
+		file: "index.ts",
+		why: "dispatch.context 丢了 depth → 子 agent 一律 --mode json 启动，depth>=2 的派活天然 mode=json；不记 depth，「子 agent 派孙 agent」会被读成「无 UI 一次性调用」，判据结论相反",
+		from: " depth=${process.env.PI_SUBAGENT_DEPTH ?? \"0\"}`,",
+		to: "`,",
 	},
 	{
 		id: "M258m",

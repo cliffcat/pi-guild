@@ -10,9 +10,11 @@
 
 ### Added
 
-- **派活的渠道与运行面留痕**（观察期判据可观测性，2026-12-11）：`docs/待办.md` 的观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。三条角色并行评估（planner / architect-reviewer / verifier）结论一致，最后落成零 schema 改动的两处 feed：
+- **派活的渠道与运行面留痕**（观察期判据可观测性，2026-12-11）：`docs/待办.md` 的观察期有三条判据「不可查」—— 不是没做到，是字段从没落盘。动手前三角色评估（planner / architect-reviewer / verifier）定方向，动手后三角色对抗复检（reviewer / gstack-investigator / doc-auditor）改掉了四个真问题，落成零 schema 改动的两处 feed：
   - `dispatch.context`（`index.ts` 的 `run.start` 落点旁）：`origin=<渠道> mode=<tui|rpc|json|print>`。**记 `mode` 不记 `hasUI`** —— pi 的 `ExtensionContext` 里 `hasUI` 在 TUI 与 RPC 都是 `true`，语音端恰恰落 `true`，和「有没有人看着」正相反；`mode` 信息严格更多，一个字段同时答「语音端派过活吗」与「无 UI 场景跑过吗」。值来自模块级 `currentDispatchContext`，照 `currentParentSessionId` 的先例在三处 `execute` 入口设一次、`runSingleAgentOnce` 读一次存常量（不新增传参链，也不现读 ctx —— `/new` 之后会变）。
   - `notify.sent`（`notify.ts` 的 `pushSummary` spool 分支）：`channel=… from=… ok=… chars=…`。之前**只有失败记** `notify-channel`，成功是静默路径 —— 而「播报有没有发出去」正是判据问的，且成功是常态。
+  **`depth` 必须与 `mode` 一起读**（复检抓到的 A 级问题）：子 agent 一律 `--mode json -p` 启动（`agents.ts` 的 `buildChildArgs`），所以 depth≥2 的派活天然是 `mode=json` —— 单看 `mode` 会把「子 agent 派孙 agent」误判成「无 UI 一次性调用」，判据拿到相反结论。`depth=0 且 mode∈{json,print}` 才是真无 UI。
+  **复检改掉的另外三处**：①`ctx?.mode ?? "tui"` 的兜底是死代码（`ctx` 不可能 undefined，同函数里 `ctx.cwd` 都没用 `?.`），而且兜底值 `tui` 恰好是判据要否定的那一档 —— 改成 `ctx.mode`；②渠道与运行面从模块级变量搬进 `DispatchDefaults`（模块变量的死穴：后台批次 / 并行的后续成员几分钟后才进 `runSingleAgentOnce`，那会儿早被下一次 `execute` 覆盖；本仓 `DispatchDefaults` 的注释原文就写着「没有模块级全局变量的先例」）；③`notify.sent` 改名 `notify.attempt` 并带 `runId`（`ok=false` 时也叫 sent 语义不对，且没有关联字段就无法与 `run.stuck` join，判据承诺的查法物理上做不到）。
   **没动 `RunRecord`**：三个角色都指向同一条 —— `render.ts` / `result.ts` / `scripts/usage.ts` 里搜 `origin|hasUI|channel` 零命中，今天没有任何消费方；`mergeRunView` 的契约也只覆盖「节流会落后的那几个字段」，静态字段本就是 `{...onDisk}` 透传，加进去反而破坏那条注释。顺带记下两个失真点（未修，属既有行为）：`childEnv` 把 `PI_TASK_ORIGIN` 硬封 `terminal`（`agents.ts:1046`，所以 depth≥2 恒 terminal）、`subagent_continue` 用续跑方的 ctx 建 `dispatchDefaults`（`:5213`）。断言：`tests/wiring.test.ts` 三条；锚点 M259i / M259j。
 ### Fixed
 

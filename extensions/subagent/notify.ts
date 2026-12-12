@@ -117,6 +117,11 @@ export async function pushSummary(
 	channel: string,
 	ui: ExtensionUIContext | null,
 	kind: NotifyKind,
+	/**
+	 * 本次播报涉及哪些 run。**必填** —— 观察期「告警送到没」的判据靠它与
+	 * `run.stuck` 做 join（那条带 `runId`），没有就只能按时间窗瞎猜，并发批次无法归属。
+	 */
+	runIds: string[] = [],
 ): Promise<void> {
 	if (channel === "terminal") {
 		// 系统通知不经过 spool，即使当前就在终端也能发
@@ -135,10 +140,12 @@ export async function pushSummary(
 	// 正是那条判据问的。失败情况记 `ok=false`，比“只有失败才有日志”能分辨的事多。
 	appendFeed(
 		makeFeedEntry({
-			kind: "notify.sent",
+			kind: "notify.attempt",
 			actor: "subagent",
 			target: channel,
-			summary: `channel=${channel} from=${from} ok=${res?.ok === true} chars=${text.length}`,
+			summary: `channel=${channel} from=${from} ok=${res?.ok === true} chars=${text.length} runs=${runIds.slice(0, 3).join(",")}`,
+			// 关联字段：让这行能与 `run.stuck`（带 runId）join 回去
+			runId: runIds[0],
 		}),
 	);
 	if (!res?.ok) {
@@ -223,7 +230,13 @@ export function maybeNotify(
 	if (effective === "critical" && !failed) return;
 	// 三态三声：有恢复的就报恢复（Ping），否则失败 / 完成。
 	const kind: NotifyKind = failed ? "failed" : results.some((r) => r.recovered) ? "recovered" : "done";
-	void pushSummary(buildPushText(results, effective, drainMechanism), channel ?? "terminal", ui, kind);
+	void pushSummary(
+		buildPushText(results, effective, drainMechanism),
+		channel ?? "terminal",
+		ui,
+		kind,
+		results.map((r) => r.sessionId),
+	);
 }
 
 /**
