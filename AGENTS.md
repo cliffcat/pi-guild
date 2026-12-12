@@ -40,6 +40,13 @@
 5. **验证前先问「我跑的是新代码吗」。** 进程启动时间早于文件 mtime = 跑的是旧版。
 6. **写或改扩展前对照官方契约** —— pi 安装目录下的 `docs/extensions.md`，核心是「Follow the extension contracts」。三条最容易踩：闸类 handler 无法判定时要 fail closed；行为不许依赖渲染（`!ctx.hasUI` 只能拒真正需要交互的那个工具，拒整族会让 `pi -p` / JSON 模式全失能）；`session_shutdown` 要幂等清理（取消 / `/reload` / 会话替换 / 退出收敛到同一条路径）。本仓的对齐状态与有意偏离见本节后面的「与官方扩展契约的关系」。
 
+## 界面文案与对外产物
+
+1. **给用户看的文案一律三语，默认中文。** 写法固定为 `t(简体, 繁體, English)`（`extensions/subagent/lang.ts`），语言由 `PI_SUBAGENT_LANG=zh|zh-Hant|en` 选，非法值落回 `zh`。不引 i18n 库、不做资源文件、不做 locale 探测与复数规则 —— 这一层要的是「确定」，不是「能无限扩展」。
+2. **语言读在调用点，不存模块级常量。** 显示语言是偏好，不是 `MAX_DEPTH` 那类进程级不变量；同 `overflowLimit()` 的先例。存成模块级会让 EN 路径只能靠起子进程才测得到。
+3. **范围只到「屏幕上看得到」那层**：footer、状态行、结果摘要、桌面与跨端通知。模型侧（工具描述、错误消息）与诊断类文案保持中文 —— 前者的读者是模型，后者的读者是排障的人，都不是外部用户。
+4. **对外产物不写决策者叙事。** CHANGELOG、README、源码注释只写结论与理由，不写「谁拍板」「谁的原话」。CHANGELOG 是唯一不看 diff 就能读的历史，它要回答「改了什么」，不是「谁的决定」。
+
 ## 与官方扩展契约的关系
 
 官方契约在 `pi-coding-agent/docs/extensions.md` 的 "Follow the extension contracts"。对齐状态：
