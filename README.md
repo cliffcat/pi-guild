@@ -47,7 +47,7 @@ pi update --extensions      # every installed package
 pi update npm:pi-guild      # just this one
 ```
 
-`pi update` on its own updates pi, not packages — that distinction costs a minute the first time you hit it.
+`pi update` on its own updates pi, not packages — that distinction costs a minute the first time you hit it. **Nothing tells you a new version exists:** pi does not check installed packages on startup, so an install that is never updated just stays where it is.
 
 Pin a version and it never moves: `npm:pi-guild@0.1.2` is frozen, pi will not reconcile it with the registry. Install without a version to follow `latest`.
 
