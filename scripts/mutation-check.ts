@@ -501,6 +501,13 @@ const MUTANTS: Mutant[] = [
 		to: "`,",
 	},
 	{
+		id: "M259m",
+		file: "index.ts",
+		why: "构造点的 origin 写死成常量 → 字段名与模板串都还在（M259k 那种写法仍绿），但记的不是本次派活的渠道；观察期「语音端派过活吗」拿到的是假数据。钉的是「值从哪来」，与 M259k 的「值写进 summary 没有」是两层",
+		from: "\t\t// 要过几分钟才进 runSingleAgentOnce，那会儿模块变量早被下一次 execute 覆盖了。\n\t\torigin: currentOrigin(),",
+		to: "\t\t// 要过几分钟才进 runSingleAgentOnce，那会儿模块变量早被下一次 execute 覆盖了。\n\t\torigin: \"terminal\",",
+	},
+	{
 		id: "M258m",
 		file: "index.ts",
 		why: "溢出时先 return 再处理完整行 → 同一块里的 message_end / tool_execution_end 被静默丢掉（评审抓到的 Major）",
