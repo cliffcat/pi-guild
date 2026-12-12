@@ -2,7 +2,7 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.2.27] — 2026-12-12
 
 ### Added
 
@@ -21,9 +21,8 @@
 - **`subagent_list({ category: "all" })` 不再报「类目不存在」**：与 `subagent_status` 的 `all: true` 对齐。
 - **并行的忙闲判据**：一个工具结束、另一个还在跑时，不再误判卡死，也不再少续一轮命。
 - **首轮流式期间的卡死门控**：只吐流式 token、一轮没完成也没调工具的 run，现在也能判卡死。
-- **内存上限**：`stderr` 4 KB、`messages` 200 条、`stdout` 单行 8 MB；中文报错不再被 64 KB 管道边界切成乱码。
+- **内存上限**：`stderr` 4000 字节、`messages` 200 条、`stdout` 单行 8 MB；中文报错不再被 64 KB 管道边界切成乱码。
 - **派齐哨兵不再把排队成员报成「从未启动」**：后台 parallel 也走并发池，派 8 个时后 6 个在 60 秒那刻还没起来，原先会被全部误报。
-- **软链 `.learnings` 仓的沉淀提醒补回**：真目录走原判据，软链只看目标仓有没有未提交的沉淀改动 —— 提醒，但不拦本仓提交。
 
 ### 补记（0.2.0 已合入但 CHANGELOG 漏写）
 

@@ -129,7 +129,8 @@ describe("D3b 接线：inflightTools 只给显示用，但必须真的登记、�
 	test("footer 调用处把整条 running 记录传进去（M258t 只守 render 内部，守不住这里）", () => {
 		const at = src.indexOf("function refreshStatusLineInner");
 		const body = src.slice(at, src.indexOf("\n}", at));
-		expect(body).toContain("const focus = statusFocus(runningRuns, stuckOf, formatElapsed);");
+		// 形参形状随 footerParts 抽函数变过，语义不变：整条 running 记录 + stuckOf 一起传下去
+		expect(body).toContain("statusFocus(runningRuns, stuckOf, formatElapsed)");
 	});
 
 	test("卡死 feed 摘要与通知点名用显示层同一个取值（并行时 lastTool 已空）", () => {

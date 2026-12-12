@@ -10,6 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { footerParts } from "../extensions/subagent/index.ts";
 import {
 	STUCK_GLYPH,
 	STATUS_GLYPH,
@@ -354,5 +355,40 @@ describe("statusFocus：footer 只装一条，得挑对", () => {
 		const name = plain(out).split(" ")[1]!;
 		expect(visibleWidth(name)).toBeLessThanOrEqual(16);
 		expect(out).toContain("…");
+	});
+});
+
+describe("footer 的三语（漏翻一句就得红）", () => {
+	const withLang = <T>(v: string | undefined, fn: () => T): T => {
+		const old = process.env.PI_SUBAGENT_LANG;
+		if (v === undefined) delete process.env.PI_SUBAGENT_LANG;
+		else process.env.PI_SUBAGENT_LANG = v;
+		try {
+			return fn();
+		} finally {
+			if (old === undefined) delete process.env.PI_SUBAGENT_LANG;
+			else process.env.PI_SUBAGENT_LANG = old;
+		}
+	};
+	// stuck: 3 会走进「括号补一句」那条分支 —— 两个分支都要覆盖
+	const counts = { running: 2, stuck: 3, done: 1, recovered: 1, failed: 1 };
+
+	test("EN：整行一个汉字都没有（默认中文路径反例另行断言）", () => {
+		const out = withLang("en", () => footerParts(counts, "● worker thinking"))!;
+		expect(out.join(" · ")).not.toMatch(/[\u4e00-\u9fa5]/);
+	});
+
+	test("默认中文：同一组计数出中文，且五段都在", () => {
+		const out = footerParts(counts, "● worker 思考中");
+		expect(out.join(" · ")).toContain("运行中");
+		expect(out.join(" · ")).toContain("完成");
+		expect(out.join(" · ")).toContain("续跑");
+		expect(out.join(" · ")).toContain("失败");
+		expect(out.length).toBe(5);
+	});
+
+	test("繁體：不落回简体（「執行中」而非「运行中」）", () => {
+		const out = withLang("zh-Hant", () => footerParts(counts))!;
+		expect(out.join(" · ")).toContain("執行中");
 	});
 });

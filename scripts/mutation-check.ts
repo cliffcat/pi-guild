@@ -1564,6 +1564,20 @@ const MUTANTS: Mutant[] = [
 		to: 'return l !== "en" ? en : l === "zh-Hant" ? zhHant : zh;',
 	},
 	{
+		id: "M260",
+		file: "lang.ts",
+		why: "繁体分支落回简体 → `zh-Hant` 这个取值形同虚设，繁体用户看到的是简体",
+		from: '\tif (v === "zh-Hant") return "zh-Hant";',
+		to: '\tif (v === "zh-Hant") return "zh";',
+	},
+	{
+		id: "M261",
+		file: "lang.ts",
+		why: "非法值不回落到 zh 而落到 en → 「只认三个字面量」的承诺作废，一个拼写错误就把中文用户切成英文",
+		from: '\treturn "zh";',
+		to: '\treturn "en";',
+	},
+	{
 		id: "M137",
 		file: "index.ts",
 		why: "kill 键改成 ctrl+k → 它是内置的 tui.editor.deleteToLineEnd，pi 会拒绝注册（conflicts with built-in shortcut），快捷键直接失效",

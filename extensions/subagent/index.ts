@@ -377,35 +377,51 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 	// 卡死判定算一次，计数与 footer 的焦点段共用 —— 两处口径不能分叉
 	const stuckOf = new Map(all.map((r) => [r.sessionId, stuckInfo(r)]));
 	const runningRuns = all.filter((r) => r.status === "running");
-	const running = runningRuns.length;
-	const stuck = [...stuckOf.values()].filter((s) => s.stuck).length;
 	const recentlyDone = all.filter(
 		(r) => r.status !== "running" && Date.now() - r.updatedAt < FINISHED_STATUS_WINDOW_MS,
 	);
-	const parts: string[] = [];
-	if (running) {
-		// 多个卡住时括号补一句（焦点段只装得下一条）；一个卡住时焦点段已经说了
-		parts.push(
-			stuck > 1
-				? t(`${running} 运行中（${stuck}卡）`, `${running} 執行中（${stuck}卡）`, `${running} running (${stuck} stuck)`)
-				: t(`${running} 运行中`, `${running} 執行中`, `${running} running`),
-		);
+	// 描文案的那部分抽成纯函数：不抽的话它只活在 setStatus 的调用点里，
+	// 任何断言都只能靠 grep 源码，翻译漏一句永远不会红。
+	const parts = footerParts(
+		{
+			running: runningRuns.length,
+			stuck: [...stuckOf.values()].filter((s) => s.stuck).length,
+			done: recentlyDone.filter((r) => r.status === "done").length,
+			recovered: recentlyDone.filter((r) => r.status === "recovered").length,
+			failed: recentlyDone.filter((r) => r.status === "failed").length,
+		},
 		// **正在动的证据**：没有它，任务跑 20 分钟期间 footer 是一个像素都不变的常量，
 		// 人抬头三次就把它当底边框永久滤掉。
-		const focus = statusFocus(runningRuns, stuckOf, formatElapsed);
-		if (focus) parts.push(focus);
-	}
-	if (recentlyDone.length) {
-		const done = recentlyDone.filter((r) => r.status === "done").length;
-		const recovered = recentlyDone.filter((r) => r.status === "recovered").length;
-		const bad = recentlyDone.filter((r) => r.status === "failed").length;
-		if (done) parts.push(t(`${done} 完成`, `${done} 完成`, `${done} done`));
-		if (recovered) parts.push(t(`${recovered} 续跑`, `${recovered} 續跑`, `${recovered} recovered`));
-		if (bad) parts.push(t(`${bad} 失败`, `${bad} 失敗`, `${bad} failed`));
-	}
+		runningRuns.length ? statusFocus(runningRuns, stuckOf, formatElapsed) : undefined,
+	);
 	// pi 的 footer 用空格直接拼各扩展状态（sortedStatuses.join(" ")），
 	// 不自己加分隔就会和前面的扩展粘成一句，如「FULL 1 失败」。
 	ui.setStatus("subagent", parts.length ? `· ${parts.join(" · ")}` : undefined);
+}
+
+/**
+ * footer 的文案段。纯函数，只做拼接与翻译 —— 让「英文模式里漏翻一句」能被断言抓住。
+ *
+ * `focus` 只在有 run 在跑时由调用方给（`statusFocus` 自己会挑要不要给）。
+ */
+export function footerParts(
+	c: { running: number; stuck: number; done: number; recovered: number; failed: number },
+	focus?: string,
+): string[] {
+	const parts: string[] = [];
+	if (c.running) {
+		// 多个卡住时括号补一句（焦点段只装得下一条）；一个卡住时焦点段已经说了
+		parts.push(
+			c.stuck > 1
+				? t(`${c.running} 运行中（${c.stuck}卡）`, `${c.running} 執行中（${c.stuck}卡）`, `${c.running} running (${c.stuck} stuck)`)
+				: t(`${c.running} 运行中`, `${c.running} 執行中`, `${c.running} running`),
+		);
+		if (focus) parts.push(focus);
+	}
+	if (c.done) parts.push(t(`${c.done} 完成`, `${c.done} 完成`, `${c.done} done`));
+	if (c.recovered) parts.push(t(`${c.recovered} 续跑`, `${c.recovered} 續跑`, `${c.recovered} recovered`));
+	if (c.failed) parts.push(t(`${c.failed} 失败`, `${c.failed} 失敗`, `${c.failed} failed`));
+	return parts;
 }
 
 /** 生成本地会话 ID：只用字母/数字/./_/-（pi --session-id 的限制）。 */

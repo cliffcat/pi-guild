@@ -71,7 +71,7 @@ export async function pushDesktopNotification(text: string, kind: NotifyKind): P
 	// 先截断再转义：反过来的话 slice 可能切在 `\\"` 中间，整句 AppleScript 语法错误。
 	const body = escapeAppleScript(text.replace(/\s*\n\s*/g, " · ").slice(0, 240));
 	const { title, sound } = NOTIFY_STYLE[kind];
-	const heading = t(...title);
+	const heading = escapeAppleScript(t(...title));
 	// 声音走 afplay 单独播，不挂在通知上：macOS 26 起 osascript 的 `sound name`
 	// 经常被静默忽略（横幅出来但没声），而 afplay 与通知权限无关，一定响。
 	playSound(sound);
@@ -80,7 +80,10 @@ export async function pushDesktopNotification(text: string, kind: NotifyKind): P
 	// 扔到后台时会被系统延迟调度（Script Editor 冷启动），通知比状态栏还晚。
 	return await new Promise<boolean>((resolve) => {
 		const proc = spawn("osascript", ["-e", script], { stdio: "ignore" });
-		proc.on("close", () => resolve(true));
+		// 看退出码：语法错 / 无权限时 osascript 也正常退出进程但 code != 0，
+		// 旧实现无条件 resolve(true)，会把「没发出去」报成「发了」—— 而
+		// `notify.attempt` 那条观察期判据就是靠这个布尔值答「播报送达没」。
+		proc.on("close", (code) => resolve(code === 0));
 		proc.on("error", () => resolve(false));
 	});
 }
@@ -128,7 +131,19 @@ export async function pushSummary(
 ): Promise<void> {
 	if (channel === "terminal") {
 		// 系统通知不经过 spool，即使当前就在终端也能发
-		if (!(await pushDesktopNotification(text, kind))) {
+		const ok = await pushDesktopNotification(text, kind);
+		// 桌面渠道也要留痕：它是最常用的那一条（`notify` 默认就是它），
+		// 只记失败的话「播报到底发出去没」在默认配置下仍然答不出。
+		appendFeed(
+			makeFeedEntry({
+				kind: "notify.attempt",
+				actor: "subagent",
+				target: "terminal",
+				summary: `channel=terminal from=desktop ok=${ok} chars=${text.length} runs=${runIds.slice(0, 3).join(",")}`,
+				runId: runIds[0],
+			}),
+		);
+		if (!ok) {
 			logMechanismError("notify-terminal", new Error("osascript 不可用"), { detail: { chars: text.length } });
 			safeNotify(ui, "子任务播报失败: osascript 不可用");
 		}

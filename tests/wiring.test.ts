@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { currentOrigin } from "../extensions/subagent/agents.ts";
 
 const rawIndexSrc = fs.readFileSync(
 	path.join(import.meta.dir, "../extensions/subagent/index.ts"),
@@ -993,6 +994,20 @@ describe("观察期判据的可观测性（origin / mode / notify）", () => {
 		// agents.ts 的 buildChildArgs 给子进程固定 --mode json -p，所以 depth>=2 的派活
 		// 天然 mode=json。不记 depth，「子 agent 派孙 agent」会被读成「无 UI 一次性调用」。
 		expect(indexSrc).toContain('depth=${process.env.PI_SUBAGENT_DEPTH ?? "0"}');
+	});
+
+	test("currentOrigin 运行时给非空值（否则 dispatch.context 记的就是 origin= 空串）", () => {
+		// 上面几条都是源码字符串断言：`origin` 真的写成空串也全绿。这条跑真值。
+		const old = process.env.PI_TASK_ORIGIN;
+		try {
+			delete process.env.PI_TASK_ORIGIN;
+			expect(currentOrigin()).toBe("terminal");
+			process.env.PI_TASK_ORIGIN = "  VOICE  ";
+			expect(currentOrigin()).toBe("voice");
+		} finally {
+			if (old === undefined) delete process.env.PI_TASK_ORIGIN;
+			else process.env.PI_TASK_ORIGIN = old;
+		}
 	});
 
 	test("播报成功也要留痕（现在只有失败记 notify-channel，成功是静默路径）", () => {

@@ -1,6 +1,6 @@
 {
   "name": "pi-guild",
-  "version": "0.2.0",
+  "version": "0.2.27",
   "description": "Agent teams for pi: observable subagents with run ledger, resume, and terminal status",
   "license": "MIT",
   "repository": {
@@ -56,7 +56,7 @@
     "verify": "bun scripts/verify-gates.ts",
     "teams": "bun scripts/teams-doc.ts",
     "build:dist": "bun scripts/build-dist.ts",
-    "release": "bun run typecheck-gate && bun run test && bun run check && bun run check-docs && bun run build:dist && bun run check-public && npm publish ./dist --ignore-scripts --registry https://registry.npmjs.org"
+    "release": "bun run typecheck-gate && bun run test && bun run check && bun run check-docs && bun run mutation:gate && bun run build:dist && npm pack --dry-run ./dist && bun run check-public && npm publish ./dist --ignore-scripts --registry https://registry.npmjs.org"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",
