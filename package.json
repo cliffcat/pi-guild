@@ -1,6 +1,6 @@
 {
   "name": "pi-guild",
-  "version": "0.2.27",
+  "version": "0.2.28",
   "description": "Agent teams for pi: observable subagents with run ledger, resume, and terminal status",
   "license": "MIT",
   "repository": {

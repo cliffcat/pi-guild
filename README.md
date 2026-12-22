@@ -226,6 +226,65 @@ Five files under `~/.pi/agent/subagent-runs/`, each with its own lifetime — an
 
 The default of **4 was calibrated on an 8-core / 16 GB Apple Silicon machine** — dispatching 4 at once once pushed load past 7 and froze the terminal. That number is a floor for weak hardware, not a recommendation for strong hardware: on a box with more cores and more RAM, raising it is the intended move (`PI_SUBAGENT_MAX_CHILDREN=8`). It does not auto-detect: macOS reports no usable free-memory figure, so any automatic guess would be as arbitrary as the constant.
 
+## Architecture
+
+Four design choices carry most of the behavior:
+
+- **One composition root, pure leaves.** `extensions/subagent/index.ts` owns I/O and wiring; the other 19 files are leaves whose imports point one way only (see Module map). Nine of them (`scope`, `preempt`, `release`, `overflow`, `killtarget`, `cancel`, `batchdup`, `dispatchmode`, `lang`) are zero-I/O and unit-testable without spawning anything.
+- **The ledger is the truth, not memory.** Every run writes `~/.pi/agent/subagent-runs/<sessionId>.json` (throttled 2 s, forced on terminal events), full output goes to `<sessionId>.aN.out.json`, parallel conclusions to `_board/<runId>/`, and status transitions to `_feed.jsonl`. Any pi process can read the ledger — `subagent_status`, `subagent_collect`, `subagent_continue` and `subagent_cancel` work across sessions/processes.
+- **Children are real pi sessions.** Each member is spawned as `pi --session-id sa-…` in its own process group; the parent consumes its event stream. Status is `running | done | recovered | failed | cancelled`. A failed or cancelled run keeps its session, so `subagent_continue` resumes with the same `sessionId` + `cwd`.
+- **Gates over promises.** `typecheck-gate` (TS pinned at 5.9.3, 0 errors under `extensions/subagent/`), `check-docs`, `check-public`, `bun test`, and a mutation suite (276 seeded defects — every one must make a test fail) run on each publish. Model-facing text stays Chinese; user-visible UI copy is read per call (`zh` / `zh-Hant` / `en`).
+
+### Dispatch lifecycle
+
+```text
+ parent agent ── subagent({ tasks | chain }) ───────────────────────────┐
+      │                                                                │
+      ▼                                                                │
+ [agents.ts] discover teams → resolve role/tools/model/scope           │
+             write-scope gate → concurrency slots (MAX_CHILDREN) ◀─────┘
+      │
+      ▼ spawn  pi --session-id sa-…   (detached, own process group)
+ ┌─────────────────────────────────────────────────────────────────┐
+ │ child pi ── events (message / tool / status) ──▶ liveRuns       │
+ │     │                                    │                      │
+ │     │ throttled 2 s, forced on terminal  ▼                      │
+ │     └────────────────────────▶ <sessionId>.json   (ledger)      │
+ │                                  ├─ _feed.jsonl   (run.*)       │
+ │                                  ├─ _board/<runId>/ (parallel)  │
+ │                                  └─ .aN.out.json  (full output) │
+ └─────────────────────────────────────────────────────────────────┘
+      │
+      ├─ done / recovered / failed / cancelled
+      │    └─▶ status + summary + run.end ─▶ subagent_collect
+      │                                      └▶ queueWake (background)
+      ├─ stuck watcher ─▶ notify parent; subagent_tell steers mid-run
+      └─ exit / crash / timeout ─▶ status finalized in ledger (2 s stale rewrite)
+```
+
+### Cancelling runs
+
+```text
+ subagent_cancel({ sessionIds | batchId })
+      │
+      ▼  [cancel.ts] selectCancelTargets
+      │      this parent session only · status === running · empty target → error
+      ▼  [index.ts] cancelOneRun   (shared with /kill-subagents)
+   pid alive? ──no──▶ ledger still running & older than 5 s? ──▶ mark cancelled
+      │ yes
+      ▼  pgid === pid ?   argv contains --session-id <sessionId> ?   (pid-reuse guard)
+      │
+      ├─ SIGTERM to -pgid ──▶ cancelledRuns latch ──▶ ledger status = cancelled
+      ├─ +5 s still alive ──▶ SIGKILL to -pgid
+      └─ batch latch ──▶ queued members (not yet spawned) return cancelled, no spawn
+      │
+   late writes/results are dropped everywhere:
+     · syncRun re-reads the disk ledger before every write — cancelled is sticky
+       (only an explicit subagent_continue / resume may clear it)
+     · queueWake / drainWake drop cancelled members
+     · .out.json and subagent_collect show `cancelled`
+```
+
 ## Module map
 
 One file, one job; arrows are the **only** allowed import directions.

@@ -2,13 +2,17 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased] — 2026-12-22
+## [0.2.28] — 2026-12-22
 
 ### Added
 
 - **子任务取消（`cancelled` 终态）**：`RunStatus` 新增 `cancelled`；`subagent_status` 的 `status` 过滤支持它，footer / 头部计数显示「已取消」。台账写 `cancelled` 后迟到的结果不再推回（`queueWake` 按取消 latch 拦截，`syncRun` 不会把终态覆盖成 done/failed），`.out.json` 的 `status` 与 `subagent_collect` 显示「已取消」。
 - **新工具 `subagent_cancel`**：按 `sessionIds` 或 `batchId` 取消**本会话**在跑的子任务（发 SIGTERM 到进程组，5 秒后对存活的补 SIGKILL），并写 `status=cancelled`；批次取消同时拦住排队中的成员。不传目标 / 匹配不到本会话在跑任务时返回错误，不按全机台账盲杀。
 - **`/kill-subagents` 与 `Ctrl+Option+K`** 对实际发到信号的记录及仍停在 `running` 的僵尸记录落 `cancelled` 终态（原来只会发信号，台账停在 `running`）。
+
+### Documentation
+
+- **README「Architecture」**：架构特点四条 + 派活生命周期图 + 取消流程图（终端字符图，随 npm 包内 README 发布）。
 
 ## [0.2.27] — 2026-12-12
 
