@@ -782,7 +782,7 @@ export function renderStatusBlock(r: StatusRowRun, ctx: StatusRowCtx): string {
 	// 一批 8 个完成的行各带一条 60+ 字符不可复制的命令，是纯噪声。
 	// 但**前台**任务保留：`cwd` 在别处没有第二次出现，而 `subagent_continue`
 	// 的 cwd 必须一致，否则 pi 静默新建空会话（丢上下文，比噪声贵得多）。
-	const canResume = stuck.stuck || r.status === "running" || r.status === "failed" || !r.background;
+	const canResume = stuck.stuck || r.status === "running" || r.status === "failed" || r.status === "cancelled" || !r.background;
 	if (r.sessionId && r.cwd && canResume) {
 		lines.push(
 			`  续跑: subagent_continue({ sessionId: "${r.sessionId}", cwd: "${r.cwd}", agent: "${r.agent}", task: "..." })`,

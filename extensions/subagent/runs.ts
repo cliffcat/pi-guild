@@ -544,7 +544,7 @@ export function sweepOrphanPromptDirs(): void {
 /**
  * 写台账。写失败不影响子任务本体——台账是旁路。
  */
-export function persistRun(rec: RunRecord): void {
+export function persistRun(rec: RunRecord, opts?: { allowOverrideCancelled?: boolean }): void {
 	// sessionId 形状校验：非法 id 的记录隔离到 tmp（不写出台账目录，也不中断任务）
 	if (!SAFE_SESSION_ID.test(rec.sessionId ?? "")) {
 		logMechanismError("persistRun", new Error(`非法 sessionId，拒写台账: ${redactForDisk(String(rec.sessionId)).text.slice(0, 80)}`));
@@ -556,6 +556,16 @@ export function persistRun(rec: RunRecord): void {
 	const out: RunRecord = redacted.count > 0
 		? { ...rec, task: redacted.text, taskRedacted: (rec.taskRedacted ?? 0) + redacted.count }
 		: rec;
+	// 跨进程取消保护：写 running 前看一下盘——别的 pi 进程刚写的 cancelled 不能被周期写冲掉。
+	// 新 attempt 起步（allowOverrideCancelled）允许覆盖旧的 cancelled 终态。
+	if (out.status === "running" && !opts?.allowOverrideCancelled) {
+		try {
+			const current = JSON.parse(fs.readFileSync(path.join(RUN_DIR, `${out.sessionId}.json`), "utf8")) as RunRecord;
+			if (current?.status === "cancelled") return;
+		} catch {
+			/* 无旧记录：照写 */
+		}
+	}
 	liveRuns.set(out.sessionId, out);
 	for (const l of runListeners) {
 		try {

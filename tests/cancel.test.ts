@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { selectCancelTargets } from "../extensions/subagent/cancel.ts";
-import { markRunCancelled, readRuns, setRunDir, type RunRecord } from "../extensions/subagent/runs.ts";
+import { markRunCancelled, persistRun, readRunFromDisk, readRuns, setRunDir, type RunRecord } from "../extensions/subagent/runs.ts";
 
 const rec = (o: Partial<RunRecord> & { sessionId: string }): RunRecord => ({
 	agent: "pi-dev-team/worker",
@@ -70,5 +70,33 @@ describe("markRunCancelled", () => {
 		fs.writeFileSync(path.join(DIR, "s2.json"), JSON.stringify(rec({ sessionId: "s2", status: "done" })));
 		expect(markRunCancelled("s2")).toBeUndefined();
 		expect(readRuns().find((r) => r.sessionId === "s2")?.status).toBe("done");
+	});
+});
+
+describe("跨进程取消保护（persistRun 不冲掉盘上 cancelled）", () => {
+	test("写 running 遇到盘上 cancelled 拒绝覆盖；allowOverrideCancelled 放行（新 attempt）", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-cancel-guard-"));
+		try {
+			setRunDir(dir);
+			const base = rec({ sessionId: "g1", pid: 4242 });
+			// 直接写一份初始 running（先写盘）
+			fs.writeFileSync(path.join(dir, "g1.json"), JSON.stringify(base));
+			expect(markRunCancelled("g1", "cancelled")?.status).toBe("cancelled");
+			// 属主进程周期写 running：被拒，盘上仍是 cancelled
+			persistRun({ ...base, status: "running", updatedAt: 99 });
+			expect(readRunFromDisk("g1")?.status).toBe("cancelled");
+			// 新 attempt（continue）允许覆盖回 running
+			persistRun({ ...base, status: "running", updatedAt: 100 }, { allowOverrideCancelled: true });
+			expect(readRunFromDisk("g1")?.status).toBe("running");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("源码锁：批次取消在排队成员进场前/推回前/周期写前都有守卫", () => {
+		const src = fs.readFileSync(new URL("../extensions/subagent/index.ts", import.meta.url).pathname, "utf-8");
+		expect(src).toContain("cancelledBatches.has(opts.batchId)");
+		expect(src).toContain("cancelledBatches.add(batchId)");
+		expect(src).toContain('readRunFromDisk(sessionId)?.status === "cancelled"');
 	});
 });
