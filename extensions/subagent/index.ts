@@ -74,6 +74,8 @@ import {
 	outputPath,
 	persistEarlyFailure,
 	persistRun,
+	markRunCancelled,
+	readRunFromDisk,
 	pruneRunFiles,
 	readRuns,
 	recentDuplicateHint,
@@ -84,6 +86,7 @@ import {
 import { flushFoldState, logMechanismError, redactForDisk } from "./errlog.ts";
 import { mapWithConcurrencyLimit } from "./concurrency.ts";
 import { killTargets, pidLooksOurs, type KillTarget } from "./killtarget.ts";
+import { selectCancelTargets } from "./cancel.ts";
 import { batchDuplicateWarning } from "./batchdup.ts";
 import { effectiveBackground } from "./dispatchmode.ts";
 import { boardDirective, ensureBoard, readBoard, relayPlan } from "./board.ts";
@@ -322,6 +325,8 @@ let statusWatcherStop: NodeJS.Timeout | null = null;
  */
 const liveProcs = new Set<import("node:child_process").ChildProcess>();
 const liveTmpArtifacts = new Set<string>();
+/** 已取消的 sessionId（取消 latch）：syncRun 不再写回 running，queueWake 不再推结果。 */
+const cancelledRuns = new Set<string>();
 
 /**
  * 终态后开一个短期轮询。同进程内没人再触发刷新，而别的进程可能正在续跑，
@@ -389,6 +394,7 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
 			done: recentlyDone.filter((r) => r.status === "done").length,
 			recovered: recentlyDone.filter((r) => r.status === "recovered").length,
 			failed: recentlyDone.filter((r) => r.status === "failed").length,
+			cancelled: recentlyDone.filter((r) => r.status === "cancelled").length,
 		},
 		// **正在动的证据**：没有它，任务跑 20 分钟期间 footer 是一个像素都不变的常量，
 		// 人抬头三次就把它当底边框永久滤掉。
@@ -405,7 +411,7 @@ function refreshStatusLineInner(ui: ExtensionUIContext): void {
  * `focus` 只在有 run 在跑时由调用方给（`statusFocus` 自己会挑要不要给）。
  */
 export function footerParts(
-	c: { running: number; stuck: number; done: number; recovered: number; failed: number },
+	c: { running: number; stuck: number; done: number; recovered: number; failed: number; cancelled: number },
 	focus?: string,
 ): string[] {
 	const parts: string[] = [];
@@ -421,6 +427,7 @@ export function footerParts(
 	if (c.done) parts.push(t(`${c.done} 完成`, `${c.done} 完成`, `${c.done} done`));
 	if (c.recovered) parts.push(t(`${c.recovered} 续跑`, `${c.recovered} 續跑`, `${c.recovered} recovered`));
 	if (c.failed) parts.push(t(`${c.failed} 失败`, `${c.failed} 失敗`, `${c.failed} failed`));
+	if (c.cancelled) parts.push(t(`${c.cancelled} 已取消`, `${c.cancelled} 已取消`, `${c.cancelled} cancelled`));
 	return parts;
 }
 
@@ -1249,10 +1256,20 @@ async function runSingleAgentOnce(
 		// 关机中：绝不把 shutdown 写好的终态改回 running。
 		// 2 秒定时器与 stuck 监视器可能比 shutdown 回调活得久（它只清了 liveProcs，没清 timers）。
 		if (shuttingDown && !final) return;
+		// 取消 latch：取消后周期写不许把 cancelled 改回 running；终态也不覆盖成 done/failed。
+		// 跨进程：属主进程内存里没这条 latch（取消是别的 pi 进程做的），终态前读盘确认。
+		let cancelled = cancelledRuns.has(sessionId);
+		// 跨进程：属主进程内存里没这条 latch（取消是别的 pi 进程做的）。
+		// 周期写也要读盘 —— 只在终态读的话，周期写会把盘上 cancelled 冲回 running 再认不出。
+		if (!cancelled && attemptStarted && readRunFromDisk(sessionId)?.status === "cancelled") {
+			cancelledRuns.add(sessionId);
+			cancelled = true;
+		}
+		if (cancelled && !final) return;
 		const now = Date.now();
 		if (!final && !force && now - (lastRunWrite.get(sessionId) ?? 0) < RUN_WRITE_INTERVAL_MS) return;
 		lastRunWrite.set(sessionId, now);
-		const failures = priorFailures + (final?.status === "failed" ? 1 : 0);
+		const failures = priorFailures + (final?.status === "failed" && !cancelled ? 1 : 0);
 		const lastFailure =
 			final?.status === "failed"
 				? {
@@ -1269,8 +1286,8 @@ async function runSingleAgentOnce(
 			// 台账记的是「这条任务线」，保留最初意图；续跑的具体指示看 summary
 			task: prior?.task ?? task,
 			cwd: effectiveCwd,
-			status: final?.status ?? "running",
-			stopReason: final?.status === "failed" ? final.stopReason : undefined,
+			status: cancelled && final ? "cancelled" : (final?.status ?? "running"),
+			stopReason: cancelled && final ? "cancelled" : final?.status === "failed" ? final.stopReason : undefined,
 			turns: currentResult.usage.turns,
 			toolCalls: currentResult.toolCalls ?? 0,
 			// 终态才用 lastToolDone：running 期间的周期写要用「正在跑的那个」，
@@ -1358,9 +1375,14 @@ async function runSingleAgentOnce(
 	// 非 undefined = 这条异常**故意**没落盘（stale ctx）。finally 的 `!finalized` 补写分支
 	// 靠它决定能不能说「见 _errors.log」—— 否则 /reload 后那三处文案又成了空指针。
 	let unloggedCause: string | undefined;
+	/** 新 attempt 的第一次 syncRun 写入 running 之后才允许「盘上 cancelled」判断（否则续跑会被旧 cancelled 拦住）。 */
+	let attemptStarted = false;
 
+	// 新 attempt（含 subagent_continue）清掉上一次的取消 latch，否则续跑永远写不出终态。
+	cancelledRuns.delete(sessionId);
 	try {
 		syncRun();
+		attemptStarted = true;
 		// 活动流只记**状态迁移**：start / end / 闸拒绝。不记工具与消息事件 ——
 		// 一次派活有上千条 `message_update`，按事件落盘会把时间线变成转录本。
 		appendFeed(
@@ -1860,7 +1882,7 @@ async function runSingleAgentOnce(
 			sessionId,
 			agent: canonicalName,
 			cwd: effectiveCwd,
-			status: outcome.status,
+			status: cancelledRuns.has(sessionId) ? "cancelled" : outcome.status,
 			stopReason: outcome.stopReason,
 			// 原因与 output 分开存：`output` 是 `getFinalOutput()`（失败时捞到的是中间轮
 			// 进度话），`errorMessage` 才是「为什么死」。两者都要，collect 才说得清。
@@ -1916,7 +1938,7 @@ async function runSingleAgentOnce(
 				actor: agentKey(agent),
 				target: sessionId,
 				summary:
-					`${outcome.status}${outcome.stopReason ? ` · ${outcome.stopReason}` : ""} · ${currentResult.usage.turns} 轮 · out=${currentResult.usage.output} tok` +
+					`${cancelledRuns.has(sessionId) ? "cancelled" : outcome.status}${outcome.stopReason ? ` · ${outcome.stopReason}` : ""} · ${currentResult.usage.turns} 轮 · out=${currentResult.usage.output} tok` +
 					(steerLeftPending > 0 ? ` · ⚠ ${steerLeftPending} 条指令未被本次运行消费（写在结束之后；续跑会带上）` : ""),
 				runId: sessionId,
 				batchId: opts?.batchId,
@@ -2008,8 +2030,8 @@ async function runSingleAgentOnce(
 					sessionId,
 					agent: canonicalName,
 					cwd: effectiveCwd,
-					status: "failed",
-					stopReason: "internal",
+					status: cancelledRuns.has(sessionId) ? "cancelled" : "failed",
+					stopReason: cancelledRuns.has(sessionId) ? "cancelled" : "internal",
 					turns: currentResult.usage.turns,
 					usage: currentResult.usage,
 					output: `派活过程中抛出未捕获错误，${causeHint}`,
@@ -2026,7 +2048,7 @@ async function runSingleAgentOnce(
 					kind: "run.end",
 					actor: agentKey(agent),
 					target: sessionId,
-					summary: `failed · internal（未捕获异常，${causeHint}）`,
+					summary: `${cancelledRuns.has(sessionId) ? "cancelled" : "failed"} · internal（${cancelledRuns.has(sessionId) ? "已取消" : "未捕获异常"}，${causeHint}）`,
 					runId: sessionId,
 				}),
 			);
@@ -2585,8 +2607,8 @@ export function precheckIdentity(reason: string): string {
  */
 function countStatuses(
 	runs: readonly { status?: string }[],
-): { running: number; done: number; recovered: number; failed: number } {
-	const counts = { running: 0, done: 0, recovered: 0, failed: 0 };
+): { running: number; done: number; recovered: number; failed: number; cancelled: number } {
+	const counts = { running: 0, done: 0, recovered: 0, failed: 0, cancelled: 0 };
 	for (const r of runs) {
 		if (r.status && r.status in counts) counts[r.status as keyof typeof counts]++;
 	}
@@ -3559,6 +3581,10 @@ export function queueWake(pi: ExtensionAPI, result: SingleResult, batchId?: stri
 	// `releasePreemptedIfDrained` 就永远早退 → `preemptedBatches` 永不清 →
 	// S3 的溢出闸被永久放开。摘登记是「这个成员回来了」的事实，与推不推无关。
 	if (batchId && result.sessionId) backgroundBatches.get(batchId)?.delete(result.sessionId);
+	// 已取消的成员不再推回：取消后仍跑到退出的子进程不能把结果当成「做完了」报给主 agent。
+	// 跨进程取消（属主内存里没 latch）也认盘上终态。
+	if (result.sessionId && (cancelledRuns.has(result.sessionId)
+		|| readRunFromDisk(result.sessionId)?.status === "cancelled")) return;
 	// collect 已经交付过的别再推一遍：模型可能用 waitMs 先取走了结果。
 	const dk = wakeKey(result, result.sessionId ? readStoredOutput(result.sessionId) : undefined);
 	if (dk && deliveredSessions.has(dk)) return;
@@ -3587,6 +3613,9 @@ function drainWake(pi: ExtensionAPI): void {
 	const blocks: string[] = [];
 	const sentSessions: string[] = [];
 	for (const { result: r } of items) {
+		// 入队后、真正推之前可能刚被取消（父轮在跑时缓冲挂了整轮）—— 再查一次。
+		if (r.sessionId && (cancelledRuns.has(r.sessionId)
+			|| readRunFromDisk(r.sessionId)?.status === "cancelled")) continue;
 		// 正文与 collect 同源：都读落盘的那份。否则失败任务会拿整段 stderr
 		// 噪声（getResultOutput 的行为）去跟 collect 的最终回答对不上。
 		const stored = r.sessionId ? readStoredOutput(r.sessionId) : undefined;
@@ -4348,6 +4377,7 @@ export default function (pi: ExtensionAPI) {
 			// 等不到 SIGKILL，孤儿留下。与成员级 `killProc` 的结论同源
 			// （「不能拿 exitCode 判组还在，无条件发」）。
 			const snapshot = [...procs];
+			const killedPids = new Set<number>();
 			for (const proc of snapshot) {
 				// 杀前验活：exitCode/signalCode 非 null = 已退出，跳过
 				if (proc.exitCode !== null || proc.signalCode !== null) continue;
@@ -4355,10 +4385,12 @@ export default function (pi: ExtensionAPI) {
 					if (proc.pid) process.kill(-proc.pid, "SIGTERM");
 					else proc.kill("SIGTERM");
 					killed++;
+					if (proc.pid) killedPids.add(proc.pid);
 				} catch {
 					try {
 						proc.kill("SIGTERM");
 						killed++;
+						if (proc.pid) killedPids.add(proc.pid);
 					} catch (err) {
 						// 两条路都失败 = 权限问题 / pid 复用 / 组不存在。
 						// 吞掉的话用户看到「已发出 SIGTERM 给 N 个」，实际一个没杀。
@@ -4393,6 +4425,14 @@ export default function (pi: ExtensionAPI) {
 			const members = [...liveRuns.values()]
 				.filter((r) => r.batchId === batchId && r.status === "running")
 				.map((r) => r.sessionId);
+			// 只标「实际发到信号」的成员：被杀跳过/发不出去的还在跑，不能记 cancelled 把它结果吞了。
+			for (const r of liveRuns.values()) {
+				if (r.batchId !== batchId || r.status !== "running") continue;
+				if (typeof r.pid === "number" && killedPids.has(r.pid)) {
+					cancelledRuns.add(r.sessionId);
+					markRunCancelled(r.sessionId, "cancelled");
+				}
+			}
 			// **feed 记实际发出数（killed），不是快照长度**：快照里包含快照后才退出的
 			// 成员（liveness 跳过）和双路都失败的（killFailed），拿它当「已发出」会让
 			// feed 与 notify 两个口径打架 —— notify 用的才是 killed。
@@ -4412,15 +4452,20 @@ export default function (pi: ExtensionAPI) {
 		// 刀 0：后台批次走 pid 路径（没有 ChildProcess 对象，只有台账里的 pid）。
 		for (const t of pidOnly) {
 			const targetPid = t.pgid ?? t.pid!;
+			let signaled = false;
 			try {
 				process.kill(-targetPid, "SIGTERM");
-				killed++;
+				killed++; signaled = true;
 			} catch {
-				try { process.kill(targetPid, "SIGTERM"); killed++; }
+				try { process.kill(targetPid, "SIGTERM"); killed++; signaled = true; }
 				catch (err) {
 					killFailed.push(`sessionId=${t.sessionId} pid=${t.pid}`);
 					logMechanismError("shortcut-kill-pid", err, { detail: { sessionId: t.sessionId, pid: t.pid } });
 				}
+			}
+			if (signaled) {
+				cancelledRuns.add(t.sessionId);
+				markRunCancelled(t.sessionId, "cancelled");
 			}
 			setTimeout(() => {
 				try { process.kill(-targetPid, "SIGKILL"); }
@@ -4468,6 +4513,114 @@ export default function (pi: ExtensionAPI) {
 				{ customType: "subagent-kill-result", content: result, display: true },
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
+		},
+	});
+
+	/**
+	 * 取消本会话的在跑子任务：按 sessionId / batchId 选目标（不读全机台账盲杀），
+	 * SIGTERM → 5s 后补 SIGKILL，并写台账 status=cancelled + 取消 latch。
+	 */
+	const cancelSubagents = async (opts: {
+		sessionIds?: readonly string[];
+		batchId?: string;
+		reason?: string;
+		ui?: ExtensionUIContext | null;
+		via: string;
+	}): Promise<{ text: string; failed: boolean; cancelled: string[]; failedIds: string[] }> => {
+		const parent = currentParentSessionId;
+		const reason = (opts.reason?.trim() || "cancelled").slice(0, 80);
+		const ids = (opts.sessionIds ?? []).filter(Boolean);
+		const batchId = opts.batchId?.trim() || undefined;
+		if (ids.length === 0 && !batchId) {
+			return { text: "取消需要显式给 sessionIds 或 batchId（不按整机台账盲杀）", failed: true, cancelled: [], failedIds: [] };
+		}
+		if (!parent) {
+			return { text: "拿不到父会话 id，拒绝取消（不能无范围地杀全机台账里的任务）", failed: true, cancelled: [], failedIds: [] };
+		}
+		let runs: RunRecord[] = [];
+		let readFailed = false;
+		try { runs = readRuns(); } catch (err) { readFailed = true; logMechanismError("cancel-read", err, { detail: { via: opts.via } }); }
+		if (readFailed) {
+			return { text: "取消失败：读台账失败，无法确认在跑任务（见 _errors.log）", failed: true, cancelled: [], failedIds: [] };
+		}
+		const targets = selectCancelTargets(runs, { sessionIds: ids, batchId, parentSessionId: parent });
+		if (targets.length === 0) {
+			return {
+				text: `没有可取消的：当前会话没有匹配的在跑任务（sessionIds=${ids.join(",") || "-"} batchId=${batchId ?? "-"}）`,
+				failed: true, cancelled: [], failedIds: [],
+			};
+		}
+		const cancelledNow: string[] = [];
+		const failedIds: string[] = [];
+		for (const r of targets) {
+			const pid = r.pid;
+			if (typeof pid !== "number" || pid <= 0) { failedIds.push(r.sessionId); continue; }
+			const mark = () => { cancelledRuns.add(r.sessionId); markRunCancelled(r.sessionId, "cancelled"); };
+			let alive = false;
+			try { process.kill(pid, 0); alive = true; } catch (err) {
+				// EPERM = 进程在只是不是我们的（当活着，不能当死跳过信号）。
+				alive = (err as NodeJS.ErrnoException)?.code === "EPERM";
+			}
+			if (!alive) { mark(); cancelledNow.push(r.sessionId); continue; }
+			let actualPgid: number | undefined;
+			try {
+				const out = execFileSync("ps", ["-p", String(pid), "-o", "pgid="], { encoding: "utf8", timeout: 2000 });
+				const n = Number(String(out).trim());
+				actualPgid = Number.isFinite(n) && n > 0 ? n : undefined;
+			} catch { actualPgid = undefined; }
+			if (!pidLooksOurs({ pid, pgid: r.pgid, actualPgid })) { failedIds.push(r.sessionId); continue; }
+			const groupTarget = r.pgid && r.pgid === pid ? -r.pgid : undefined;
+			let signaled = false;
+			try { process.kill(groupTarget ?? pid, "SIGTERM"); signaled = true; }
+			catch (err) {
+				try { process.kill(pid, "SIGTERM"); signaled = true; }
+				catch {
+					logMechanismError("cancel-kill", err instanceof Error ? err : new Error(String(err)), { sessionId: r.sessionId, detail: { pid } });
+				}
+			}
+			if (!signaled) { failedIds.push(r.sessionId); continue; }
+			setTimeout(() => {
+				try { process.kill(groupTarget ?? pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* 已退 */ } }
+			}, 5000).unref();
+			mark();
+			cancelledNow.push(r.sessionId);
+			appendFeed(makeFeedEntry({
+				kind: "run.kill", actor: "parent", target: r.batchId ?? r.sessionId,
+				summary: `${opts.via}：取消 sessionId=${r.sessionId}（pid=${pid}${r.pgid ? `，pgid=${r.pgid}` : ""}${reason !== "cancelled" ? `，原因=${reason}` : ""}）`,
+				runId: r.sessionId, batchId: r.batchId,
+			}));
+		}
+		const text = `已取消 ${cancelledNow.length}/${targets.length} 个在跑子任务（SIGTERM，5 秒后对存活的补 SIGKILL；台账 status=cancelled）`
+			+ (failedIds.length ? `；${failedIds.length} 个取消不了：${failedIds.join(", ")}` : "");
+		opts.ui?.notify?.(text, failedIds.length ? "warning" : "info");
+		return { text, failed: cancelledNow.length === 0 && failedIds.length > 0, cancelled: cancelledNow, failedIds };
+	};
+
+	pi.registerTool({
+		name: "subagent_cancel",
+		namespace: SUBAGENT_NAMESPACE,
+		label: "Cancel subagents",
+		description: [
+			"取消本会话正在跑的子任务（按 sessionIds 或 batchId）。",
+			"发 SIGTERM 到子任务进程组，5 秒后对仍存活的补 SIGKILL；台账写 status=cancelled，",
+			"取消 latch 让迟到的结果不再推回。不传目标或匹配不到本会话的在跑任务会返回错误。",
+		].join(" "),
+		parameters: Type.Object({
+			sessionIds: Type.Optional(Type.Array(Type.String(), { description: "要取消的子任务 sessionId 列表" })),
+			batchId: Type.Optional(Type.String({ description: "整批取消的批次号（与 sessionIds 至少给一个）" })),
+			reason: Type.Optional(Type.String({ description: "取消原因（默认 cancelled）" })),
+		}),
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			currentParentSessionId = ctx?.sessionManager?.getSessionId();
+			const r = await cancelSubagents({
+				sessionIds: params.sessionIds, batchId: params.batchId, reason: params.reason,
+				ui: ctx.ui ?? null, via: "subagent_cancel",
+			});
+			return {
+				content: [{ type: "text", text: r.text }],
+				details: { cancelled: r.cancelled, failed: r.failedIds },
+				...(r.failed ? { isError: true as const } : {}),
+			};
 		},
 	});
 
@@ -4884,7 +5037,7 @@ function categoryHint(index?: AgentIndex): string {
 		parameters: Type.Object({
 			limit: Type.Optional(Type.Number({ description: "Max rows. Default 10." })),
 			status: Type.Optional(
-				EnumParam(["running", "done", "recovered", "failed"] as const, { description: "Filter by status." }),
+				EnumParam(["running", "done", "recovered", "failed", "cancelled"] as const, { description: "Filter by status." }),
 			),
 			all: Type.Optional(
 				Type.Boolean({
@@ -5048,7 +5201,9 @@ function categoryHint(index?: AgentIndex): string {
 					return `${head}\n${state} ${tail}`;
 				}
 				const why =
-					stored.status === "failed"
+					stored.status === "cancelled"
+						? "已取消（结果作废）"
+						: stored.status === "failed"
 						? // `errorMessage` 可以是整段 provider 正文（实测最长 1565 字），
 							// 而 `why` 在 body 的 20KB 帽外 —— 不截会把 collect 头部撑成几 KB。
 							`失败 ${(describeErrorReason(stored.errorMessage) ?? stored.stopReason ?? "error").slice(0, 200)}`
@@ -5221,6 +5376,18 @@ function categoryHint(index?: AgentIndex): string {
 			// 触发路径（卡死 → 告警 → 告警叫你 continue）→ 闸放行 → 双写者。
 			// 更糟的是两个闸说了相反的话：占位闸按 `releaseBoundMs` 保护到 `ORPHAN_MAX_AGE_MS`（工具在跑时 490 分钟），这里 2 分钟就放行。
 			const priorRun = loadRun(params.sessionId);
+			// 刚取消、进程还在退出宽限里（SIGTERM → 5s SIGKILL）：别对活进程续跑（双写者）。
+			if (priorRun?.status === "cancelled" && typeof priorRun.pid === "number") {
+				let alive = false;
+				try { process.kill(priorRun.pid, 0); alive = true; } catch { alive = false; }
+				if (alive) {
+					return {
+						content: [{ type: "text", text: `Cannot continue: "${params.sessionId}" was cancelled but its process (pid=${priorRun.pid}) is still exiting (SIGKILL after 5s). Wait a few seconds and retry.` }],
+						details: makeDetails([]),
+						isError: true,
+					};
+				}
+			}
 			if (priorRun?.status === "running") {
 				const bound = releaseBoundMs(priorRun);
 				const idle = Date.now() - (priorRun.lastEventTs ?? priorRun.updatedAt);
@@ -5543,6 +5710,7 @@ function categoryHint(index?: AgentIndex): string {
 			"subagent_collect",
 			"subagent_continue",
 			"subagent_tell",
+			"subagent_cancel",
 		];
 		const missing = mine.filter((name) => !active.includes(name));
 		if (missing.length > 0) pi.setActiveTools([...active, ...missing]);

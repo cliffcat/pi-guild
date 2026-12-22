@@ -1672,8 +1672,8 @@ const MUTANTS: Mutant[] = [
 		id: "M133",
 		file: "index.ts",
 		why: "queueWake 的摘登记放回去重早退之后 → 被 deliveredSessions 挡掉的成员永远留在 backgroundBatches，preemptedBatches 永不清，S3 溢出闸被永久放开",
-		from: "\tif (batchId && result.sessionId) backgroundBatches.get(batchId)?.delete(result.sessionId);\n\t// collect 已经交付过的别再推一遍：模型可能用 waitMs 先取走了结果。",
-		to: "\t// collect 已经交付过的别再推一遍：模型可能用 waitMs 先取走了结果。",
+		from: "\tif (batchId && result.sessionId) backgroundBatches.get(batchId)?.delete(result.sessionId);\n\t// 已取消的成员不再推回",
+		to: "\t// 已取消的成员不再推回",
 	},
 	{
 		id: "M134",

@@ -605,6 +605,7 @@ export const STATUS_GLYPH: Record<RunStatus, string> = {
 	done: "✓",
 	recovered: "↻",
 	failed: "✗",
+	cancelled: "⊘",
 };
 
 /** 卡住时的字形。`stuck` 不是台账状态而是算出来的视图，所以没有对应的 record 值。 */
@@ -792,12 +793,13 @@ export function renderStatusBlock(r: StatusRowRun, ctx: StatusRowCtx): string {
 
 /** `subagent_status` 的头部计数。卡住是算出来的，所以单独传。 */
 export function renderStatusHeader(
-	counts: { running: number; done: number; recovered: number; failed: number },
+	counts: { running: number; done: number; recovered: number; failed: number; cancelled: number },
 	stuckCount: number,
 ): string {
 	const head = [`${counts.running} 运行中`, `${counts.done} 完成`];
 	if (counts.recovered) head.push(`${counts.recovered} 恢复`);
 	if (counts.failed) head.push(`${counts.failed} 失败`);
+	if (counts.cancelled) head.push(`${counts.cancelled} 已取消`);
 	if (stuckCount) head.push(`${stuckCount} 卡住`);
 	return `子任务: ${head.join(" / ")}`;
 }

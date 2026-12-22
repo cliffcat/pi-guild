@@ -199,6 +199,8 @@ export const DISK_ONLY_STAGES = new Set([
 	"mapWithConcurrencyLimit", "notify-channel", "notify-stuck", "notify-stuck-entry", "notify-terminal", "parity-sentinel", "overflow-counter",
 	"playSound", "preempt-persist-run", "preempt-poll", "preempt-race-loser", "prune-run", "queueWake",
 	"crash-discovery", "readRuns", "runListener", "scope-gate", "shortcut-kill", "shortcut-kill-pid", "shortcut-kill-read", "stdout-parse", "steer-write", "ui-notify",
+	// 取消（cancelled）：写终态失败/读台账失败/发信号失败，都是只落盘诊断
+	"markRunCancelled", "cancel-read", "cancel-kill",
 	// 派活预检：经 `noteGateReject` 的 `stage` 参数**变量透传**，下面那道扫描闸（只认字面量）
 	// 结构性看不见它 —— 新增同类透传 stage 时必须手动登记，否则闸被绕过且无信号。
 	"dispatch-precheck",

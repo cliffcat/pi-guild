@@ -58,7 +58,7 @@ function recordingPi() {
 	};
 }
 
-const ALL_TOOLS = ["subagent", "subagent_list", "subagent_status", "subagent_collect", "subagent_continue"];
+const ALL_TOOLS = ["subagent", "subagent_list", "subagent_status", "subagent_collect", "subagent_continue", "subagent_cancel"];
 
 describe("枚举参数的 schema 形状（换成 EnumParam 只能改类型来源，不能改模型看到的选项）", () => {
 	// 为什么钉这条：`EnumParam`（`Type.Unsafe`）只换类型来源，JSON Schema 必须还是
@@ -89,7 +89,7 @@ describe("枚举参数的 schema 形状（换成 EnumParam 只能改类型来源
 		expect(props("subagent_continue").notifyChannel).toMatchObject({ type: "string", enum: ["terminal", "voice", "feishu", "wechat"] });
 		expect(props("subagent_status").status).toMatchObject({
 			type: "string",
-			enum: ["running", "done", "recovered", "failed"],
+			enum: ["running", "done", "recovered", "failed", "cancelled"],
 		});
 	/* 不单钉 `anyOf`：`Type.Union` 的形态是 `{ anyOf: [{ const: … }] }`，既没 `type: "string"` 也没 `enum`，
 	   上面五条 `toMatchObject` 已经会红。再加一条反而让人以为它单独防住了什么。 */

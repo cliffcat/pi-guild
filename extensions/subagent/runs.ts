@@ -80,7 +80,7 @@ export const RUN_WRITE_INTERVAL_MS = 2000;
 export const OUTPUT_SUFFIX = ".out.json";
 
 /** 台账里的四种终态/中间态。`stuck` 不在这里 —— 它是算出来的视图，见 `stuck.ts`。 */
-export type RunStatus = "running" | "done" | "recovered" | "failed";
+export type RunStatus = "running" | "done" | "recovered" | "failed" | "cancelled";
 
 export interface RunRecord {
 	sessionId: string;
@@ -253,7 +253,7 @@ export interface StoredOutput {
 	sessionId: string;
 	agent: string;
 	cwd: string;
-	status: "done" | "recovered" | "failed";
+	status: "done" | "recovered" | "failed" | "cancelled";
 	stopReason?: string;
 	/**
 	 * 子 agent 最后一轮 assistant 自带的 `errorMessage`（`Request timed out.` /
@@ -585,20 +585,51 @@ export function persistRun(rec: RunRecord): void {
 }
 
 /**
+ * 把一条还在跑的台账记录标成 cancelled（取消后 `syncRun` 不会再把它写回 running）。
+ * 与 `writeStaleTerminal` 同规矩：先重读盘上现状，已是终态就放弃（不覆盖真结论）。
+ */
+export function markRunCancelled(sessionId: string, reason = "cancelled"): RunRecord | undefined {
+	if (!SAFE_SESSION_ID.test(sessionId ?? "")) return undefined;
+	const final = path.join(RUN_DIR, `${sessionId}.json`);
+	let current: RunRecord;
+	try {
+		current = JSON.parse(fs.readFileSync(final, "utf8")) as RunRecord;
+	} catch {
+		return undefined;
+	}
+	if (!current || current.status !== "running") return undefined;
+	const rec: RunRecord = {
+		...current,
+		status: "cancelled",
+		stopReason: reason,
+		inflightTools: undefined,
+		updatedAt: Date.now(),
+	};
+	liveRuns.set(rec.sessionId, rec);
+	for (const l of runListeners) {
+		try {
+			l(rec);
+		} catch (err) {
+			logMechanismError("runListener", err, { sessionId: rec.sessionId, agent: rec.agent });
+		}
+	}
+	try {
+		const tmp = `${final}.cancel-${process.pid}.tmp`;
+		fs.writeFileSync(tmp, JSON.stringify(rec, null, 2), { mode: 0o600 });
+		fs.renameSync(tmp, final);
+	} catch (err) {
+		logMechanismError("markRunCancelled", err, { sessionId });
+	}
+	return rec;
+}
+
+/**
  * 把 stale 终态回写到盘上。
  *
  * 原来降级只改内存视图（注释明言不回写，避免多进程写竞争）——后果是 pi 崩溃
  * （SIGKILL/掉电）后的 running 记录永无终态，事后 grep 盘面分不清「真在跑」和
  * 「死了半天」，连「stale 判定发生过」都没有痕迹。这是有意的**读时修复**：
  * 回写收在 stale 判定命中这唯一分支里（与 stuck 的 stuckAt 落盘同一先例）。
- *
- * 三条竞态约束（方案审核定稿）：
- * 1. **回写前重读盘上现状**：手里这份是几毫秒前解析的，窗口内属主进程可能
- *    刚写入真终态 done（卡死后恰好跑完）——直接回写会把真实成功永久覆盖成
- *    failed/stale 且属主不会再写。重读后 status 已非 running 就放弃。
- * 2. **tmp 名带 pid**：persistRun 的固定 `${final}.tmp` 会让双进程同时回写
- *    同一记录时后者 rename ENOENT 触发假警报；这里独立 tmp。失败单独静默，
- *    不进坏文件告警 —— 台账读不出来本来就降级过，这里再报只是噪音。
  */
 /**
  * 导出仅供测试：TOCTOU 窗口（readRuns 已解析旧副本、盘上又被属主刷新）无法从
@@ -723,6 +754,12 @@ export function loadRun(sessionId: string): RunRecord | undefined {
 	if (!SAFE_SESSION_ID.test(sessionId)) return undefined;
 	const live = liveRuns.get(sessionId);
 	if (live) return live;
+	return readRunFromDisk(sessionId);
+}
+
+/** 只读盘（不看 liveRuns）：跨进程取消时属主进程要读盘上终态，不能被自己的内存影子挡住。 */
+export function readRunFromDisk(sessionId: string): RunRecord | undefined {
+	if (!SAFE_SESSION_ID.test(sessionId)) return undefined;
 	try {
 		const parsed = JSON.parse(fs.readFileSync(path.join(RUN_DIR, `${sessionId}.json`), "utf8")) as RunRecord;
 		return parsed && typeof parsed.sessionId === "string" ? parsed : undefined;
@@ -748,6 +785,7 @@ export function describeRunState(r: RunRecord): string {
 		return `恢复成功${trace}${prior} ${r.turns}轮${level}`;
 	}
 	if (r.status === "done") return `完成${trace} ${r.turns}轮${level}`;
+	if (r.status === "cancelled") return `已取消${trace} ${r.turns}轮${level}`;
 	return `失败 ${r.stopReason ?? "error"}${trace}，累计${r.failures}次失败 ${r.turns}轮${level}`;
 }
 

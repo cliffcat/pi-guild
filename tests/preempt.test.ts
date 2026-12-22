@@ -656,6 +656,12 @@ describe("评审 W5/W6：tell 的可发现性与一致性", () => {
 		expect(start).toContain('"subagent_tell"');
 	});
 
+	test("subagent_cancel 也在 session_start 的「必须激活」清单里", () => {
+		const s = src();
+		const start = s.slice(s.indexOf('pi.on("session_start"'), s.indexOf('pi.on("session_start"') + 2500);
+		expect(start).toContain('"subagent_cancel"');
+	});
+
 	test("subagent 工具的描述带 tell 的三个硬约束", () => {
 		const s = src();
 		// 锚到「Mid-run steering」那句，别用 name: "subagent", —— 文件里有多处同名

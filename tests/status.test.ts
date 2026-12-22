@@ -236,12 +236,12 @@ describe("renderStatusBlock：完整块（startsWith 断不住，得把整行钉
 
 describe("renderStatusHeader：0 计数不显示、恢复/失败/卡住按需追加", () => {
 	test("只有运行+完成", () => {
-		expect(renderStatusHeader({ running: 2, done: 1, recovered: 0, failed: 0 }, 0)).toBe("子任务: 2 运行中 / 1 完成");
+		expect(renderStatusHeader({ running: 2, done: 1, recovered: 0, failed: 0, cancelled: 0 }, 0)).toBe("子任务: 2 运行中 / 1 完成");
 	});
 
 	test("恢复 / 失败 / 卡住 按序追加", () => {
-		expect(renderStatusHeader({ running: 1, done: 2, recovered: 3, failed: 4 }, 5)).toBe(
-			"子任务: 1 运行中 / 2 完成 / 3 恢复 / 4 失败 / 5 卡住",
+		expect(renderStatusHeader({ running: 1, done: 2, recovered: 3, failed: 4, cancelled: 2 }, 5)).toBe(
+			"子任务: 1 运行中 / 2 完成 / 3 恢复 / 4 失败 / 2 已取消 / 5 卡住",
 		);
 	});
 });
@@ -371,7 +371,7 @@ describe("footer 的三语（漏翻一句就得红）", () => {
 		}
 	};
 	// stuck: 3 会走进「括号补一句」那条分支 —— 两个分支都要覆盖
-	const counts = { running: 2, stuck: 3, done: 1, recovered: 1, failed: 1 };
+	const counts = { running: 2, stuck: 3, done: 1, recovered: 1, failed: 1, cancelled: 2 };
 
 	test("EN：整行一个汉字都没有（默认中文路径反例另行断言）", () => {
 		const out = withLang("en", () => footerParts(counts, "● worker thinking"))!;
@@ -384,11 +384,13 @@ describe("footer 的三语（漏翻一句就得红）", () => {
 		expect(out.join(" · ")).toContain("完成");
 		expect(out.join(" · ")).toContain("续跑");
 		expect(out.join(" · ")).toContain("失败");
-		expect(out.length).toBe(5);
+		expect(out.join(" · ")).toContain("已取消");
+		expect(out.length).toBe(6);
 	});
 
 	test("繁體：不落回简体（「執行中」而非「运行中」）", () => {
 		const out = withLang("zh-Hant", () => footerParts(counts))!;
 		expect(out.join(" · ")).toContain("執行中");
+		expect(out.join(" · ")).toContain("已取消");
 	});
 });
