@@ -960,8 +960,8 @@ const MUTANTS: Mutant[] = [
 		id: "M50",
 		file: "render.ts",
 		why: "续跑行丢掉 `!r.background` → 后台完成行全挂 60+ 字符不可复制的命令（纯噪声挤占一屏）",
-		from: "const canResume = stuck.stuck || r.status === \"running\" || r.status === \"failed\" || !r.background;",
-		to: "const canResume = stuck.stuck || r.status === \"running\" || r.status === \"failed\";",
+		from: "const canResume = stuck.stuck || r.status === \"running\" || r.status === \"failed\" || r.status === \"cancelled\" || !r.background;",
+		to: "const canResume = stuck.stuck || r.status === \"running\" || r.status === \"failed\" || r.status === \"cancelled\";",
 	},
 	{
 		id: "M67",
