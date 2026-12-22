@@ -233,8 +233,8 @@ One file, one job; arrows are the **only** allowed import directions.
 result.ts    (577)   outcome model, silent window  ← zero I/O, anyone may depend on it
 scope.ts     (306)   write-scope gate: in-batch + cross-batch, path anchoring  ← zero I/O
 agents.ts    (1547)  who may be dispatched + argv + precheck + child interpreter  → result
-errlog.ts    (510)   mechanism error log + disk redaction + folding  ← zero repo deps
-runs.ts      (1099)  ledger / full output / transcript index / stale rewrite / scope table  → result, errlog
+errlog.ts    (515)   mechanism error log + disk redaction + folding  ← zero repo deps
+runs.ts      (1250)  ledger / full output / transcript index / stale rewrite / scope table  → result, errlog
 stuck.ts     (261)   stuck criteria / watcher / entry lines / notice text  → runs
 feed.ts      (312)   activity feed: envelope / normalize / merge / append+read  → errlog, runs
 board.ts     (469)   parallel conclusions on disk: one file per member  → errlog, runs
@@ -248,8 +248,8 @@ batchdup.ts  (34)   in-batch duplicate role warning  ← zero I/O
 dispatchmode.ts (25) effectiveBackground: parallel default + hasUI guard  ← zero I/O
 lang.ts      (29)     UI language switch: zh / zh-Hant / en, read per call  ← zero I/O
 notify.ts    (248)   desktop notifications  → result, errlog, lang
-render.ts    (960)   TUI rendering  → result, agents, lang
-index.ts     (5024)  dispatch + retry + seven tool registrations + wiring  → all
+render.ts    (962)   TUI rendering  → result, agents, lang
+index.ts     (5769)  dispatch + retry + seven tool registrations + wiring  → all
 concurrency.ts (57)  concurrency pool: one failure doesn't lose its siblings' results
 ```
 

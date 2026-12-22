@@ -556,9 +556,9 @@ export function persistRun(rec: RunRecord, opts?: { allowOverrideCancelled?: boo
 	const out: RunRecord = redacted.count > 0
 		? { ...rec, task: redacted.text, taskRedacted: (rec.taskRedacted ?? 0) + redacted.count }
 		: rec;
-	// 跨进程取消保护：写 running 前看一下盘——别的 pi 进程刚写的 cancelled 不能被周期写冲掉。
-	// 新 attempt 起步（allowOverrideCancelled）允许覆盖旧的 cancelled 终态。
-	if (out.status === "running" && !opts?.allowOverrideCancelled) {
+	// 跨进程取消保护：任何状态的写（running/done/failed）都不能覆盖盘上别的进程刚写的 cancelled。
+	// 新 attempt 起步（allowOverrideCancelled，仅显式 resume）才允许清掉旧 cancelled；写 cancelled 本身放行。
+	if (!opts?.allowOverrideCancelled && out.status !== "cancelled") {
 		try {
 			const current = JSON.parse(fs.readFileSync(path.join(RUN_DIR, `${out.sessionId}.json`), "utf8")) as RunRecord;
 			if (current?.status === "cancelled") return;

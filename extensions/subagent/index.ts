@@ -1376,7 +1376,7 @@ async function runSingleAgentOnce(
 			// 批次号（C8）：同一 tool call 的所有成员共用，跨轮续跑不重置
 			batchId: opts?.batchId ?? prior?.batchId,
 			stuckAt,
-		}, { allowOverrideCancelled: !attemptStarted });
+		}, { allowOverrideCancelled: !attemptStarted && opts?.resume === true });
 		refreshStatusLine(opts?.ui ?? null);
 	};
 	/** 终态是否已落盘。finally 里据此补写 —— 保证任何异常都不会让台账停在 running。 */
@@ -1397,9 +1397,12 @@ async function runSingleAgentOnce(
 	/** 新 attempt 的第一次 syncRun 写入 running 之后才允许「盘上 cancelled」判断（否则续跑会被旧 cancelled 拦住）。 */
 	let attemptStarted = false;
 
-	// 新 attempt（含 subagent_continue）清掉上一次的取消 latch 与写节流，否则续跑永远写不出终态。
-	cancelledRuns.delete(sessionId);
-	lastRunWrite.delete(sessionId);
+	// 只有显式 resume（subagent_continue）才清掉上一次的取消 latch 与写节流；
+	// 模型竞态自动重试不是新 attempt，不能把刚取消的状态覆盖回 running。
+	if (opts?.resume) {
+		cancelledRuns.delete(sessionId);
+		lastRunWrite.delete(sessionId);
+	}
 	try {
 		syncRun(undefined, true);
 		attemptStarted = true;
@@ -4339,6 +4342,14 @@ export default function (pi: ExtensionAPI) {
 			actualPgid = Number.isFinite(n) && n > 0 ? n : undefined;
 		} catch { actualPgid = undefined; }
 		if (!pidLooksOurs({ pid, pgid: t.pgid, actualPgid })) return { ok: false, signaled: false, cancelled: false };
+		// pid 复用防护（与 SauceVoice 同做法）：argv 里必须还带本任务的 sessionId。
+		if (t.sessionId) {
+			let cmdline = "";
+			try {
+				cmdline = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 2000 });
+			} catch { cmdline = ""; }
+			if (!cmdline.includes(t.sessionId)) return { ok: false, signaled: false, cancelled: false };
+		}
 		const groupTarget = t.pgid && t.pgid === pid ? -t.pgid : undefined;
 		let signaled = false;
 		try { process.kill(groupTarget ?? pid, "SIGTERM"); signaled = true; }
@@ -4350,7 +4361,15 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (!signaled) return { ok: false, signaled: false, cancelled: false };
 		setTimeout(() => {
-			try { process.kill(groupTarget ?? pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* 已退 */ } }
+			try { process.kill(groupTarget ?? pid, "SIGKILL"); }
+			catch (err) {
+				try { process.kill(pid, "SIGKILL"); }
+				catch (err2) {
+					logMechanismError("cancel-kill", err2 instanceof Error ? err2 : new Error(String(err2)), {
+						sessionId: t.sessionId, detail: { pid, phase: "sigkill", first: String(err) },
+					});
+				}
+			}
 		}, 5000).unref();
 		const rec = markRunCancelled(t.sessionId, "cancelled");
 		if (rec === undefined) return { ok: true, signaled: true, cancelled: false };
@@ -5641,7 +5660,7 @@ function categoryHint(index?: AgentIndex): string {
 						kind: "run.end",
 						actor: rec.agent,
 						target: rec.sessionId,
-						summary: "cancelled · cancelled（会话关闭前已取消）",
+						summary: "cancelled · shutdown（会话关闭前已取消）",
 						runId: rec.sessionId,
 					}),
 				);
