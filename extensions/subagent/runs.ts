@@ -615,21 +615,14 @@ export function markRunCancelled(sessionId: string, reason = "cancelled"): RunRe
 		inflightTools: undefined,
 		updatedAt: Date.now(),
 	};
-	liveRuns.set(rec.sessionId, rec);
-	for (const l of runListeners) {
-		try {
-			l(rec);
-		} catch (err) {
-			logMechanismError("runListener", err, { sessionId: rec.sessionId, agent: rec.agent });
-		}
-	}
+	// 写前再读一次：属主可能刚在这几毫秒里把真终态 done/failed 写进盘，不能覆盖。
 	try {
-		const tmp = `${final}.cancel-${process.pid}.tmp`;
-		fs.writeFileSync(tmp, JSON.stringify(rec, null, 2), { mode: 0o600 });
-		fs.renameSync(tmp, final);
-	} catch (err) {
-		logMechanismError("markRunCancelled", err, { sessionId });
+		const again = JSON.parse(fs.readFileSync(final, "utf8")) as RunRecord;
+		if (!again || again.status !== "running") return undefined;
+	} catch {
+		return undefined;
 	}
+	persistRun(rec, { allowOverrideCancelled: true });
 	return rec;
 }
 

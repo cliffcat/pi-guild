@@ -745,11 +745,13 @@ async function runSingleAgent(
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
 	opts?: RunOpts,
 ): Promise<SingleResult> {
+	// 显式续跑（subagent_continue 带原 batchId）不受批次取消 latch 拦截 —— 取消后允许续跑。
+	if (opts?.resume && opts?.batchId) cancelledBatches.delete(opts.batchId);
 	// 批次/会话已取消：排队中的成员还没 spawn，直接返回 cancelled 结果、不再起进程。
-	if ((opts?.batchId && cancelledBatches.has(opts.batchId))
-		|| (opts?.sessionId && cancelledRuns.has(opts.sessionId))) {
+	const batchCancelled = !opts?.resume && opts?.batchId ? cancelledBatches.has(opts.batchId) : false;
+	if (batchCancelled || (!opts?.resume && opts?.sessionId && cancelledRuns.has(opts.sessionId))) {
 		const sid = opts?.sessionId ?? makeSessionId();
-		cancelledRuns.add(sid);
+		if (opts?.sessionId) cancelledRuns.add(sid);
 		return failureResult({
 			agent: agentName, // lookup 还没跑，规范名此处不存在；保持调用方原文
 			agentSource: "unknown",
@@ -4305,6 +4307,62 @@ export default function (pi: ExtensionAPI) {
 	// 的键位吃掉时仍能停）。**命令不等于 RPC / 语音端能停**：靶子只在
 	// `ctx.mode === "tui"` 时登记（见下方 `const preemptable = ...`），非 TUI 下
 	// `preemptedProcs ∩ preemptedBatches` 恒空，命令只会明确回「没有可杀」。
+	/** 单个台账 pid 的取消：校验 pgid/存活 → SIGTERM → 5s SIGKILL → 写 cancelled 终态。
+	 *  `/kill-subagents` 的 pidOnly 分支与 subagent_cancel 共用（此前是两份已分叉的实现）。 */
+	const cancelOneRun = (
+		t: { sessionId: string; pid?: number; pgid?: number; batchId?: string },
+		via: string,
+	): { ok: boolean; signaled: boolean; cancelled: boolean } => {
+		const pid = t.pid;
+		if (typeof pid !== "number" || pid <= 0) return { ok: false, signaled: false, cancelled: false };
+		let alive = false;
+		try { process.kill(pid, 0); alive = true; } catch (err) {
+			alive = (err as NodeJS.ErrnoException)?.code === "EPERM";
+		}
+		if (!alive) {
+			const disk = readRunFromDisk(t.sessionId);
+			if (!disk || disk.status !== "running") {
+				return { ok: true, signaled: false, cancelled: disk?.status === "cancelled" };
+			}
+			// 刚退出（属主可能正在写 done 终态）不抢写 cancelled；只收旧的僵尸 running。
+			if (Date.now() - disk.updatedAt < 5000) return { ok: false, signaled: false, cancelled: false };
+			if (markRunCancelled(t.sessionId, "cancelled") === undefined) {
+				return { ok: true, signaled: false, cancelled: false };
+			}
+			cancelledRuns.add(t.sessionId);
+			return { ok: true, signaled: false, cancelled: true };
+		}
+		let actualPgid: number | undefined;
+		try {
+			const out = execFileSync("ps", ["-p", String(pid), "-o", "pgid="], { encoding: "utf8", timeout: 2000 });
+			const n = Number(String(out).trim());
+			actualPgid = Number.isFinite(n) && n > 0 ? n : undefined;
+		} catch { actualPgid = undefined; }
+		if (!pidLooksOurs({ pid, pgid: t.pgid, actualPgid })) return { ok: false, signaled: false, cancelled: false };
+		const groupTarget = t.pgid && t.pgid === pid ? -t.pgid : undefined;
+		let signaled = false;
+		try { process.kill(groupTarget ?? pid, "SIGTERM"); signaled = true; }
+		catch (err) {
+			try { process.kill(pid, "SIGTERM"); signaled = true; }
+			catch {
+				logMechanismError("cancel-kill", err instanceof Error ? err : new Error(String(err)), { sessionId: t.sessionId, detail: { pid } });
+			}
+		}
+		if (!signaled) return { ok: false, signaled: false, cancelled: false };
+		setTimeout(() => {
+			try { process.kill(groupTarget ?? pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* 已退 */ } }
+		}, 5000).unref();
+		const rec = markRunCancelled(t.sessionId, "cancelled");
+		if (rec === undefined) return { ok: true, signaled: true, cancelled: false };
+		cancelledRuns.add(t.sessionId);
+		appendFeed(makeFeedEntry({
+			kind: "run.kill", actor: "parent", target: t.batchId ?? t.sessionId,
+			summary: `${via}：取消 sessionId=${t.sessionId}（pid=${pid}${t.pgid ? `，pgid=${t.pgid}` : ""}）`,
+			runId: t.sessionId, batchId: t.batchId,
+		}));
+		return { ok: true, signaled: true, cancelled: true };
+	};
+
 	const killPreemptedBatches = async (
 		sctx: Pick<ExtensionContext, "ui">,
 		via: string,
@@ -4470,31 +4528,9 @@ export default function (pi: ExtensionAPI) {
 		}
 		// 刀 0：后台批次走 pid 路径（没有 ChildProcess 对象，只有台账里的 pid）。
 		for (const t of pidOnly) {
-			const targetPid = t.pgid ?? t.pid!;
-			let signaled = false;
-			try {
-				process.kill(-targetPid, "SIGTERM");
-				killed++; signaled = true;
-			} catch {
-				try { process.kill(targetPid, "SIGTERM"); killed++; signaled = true; }
-				catch (err) {
-					killFailed.push(`sessionId=${t.sessionId} pid=${t.pid}`);
-					logMechanismError("shortcut-kill-pid", err, { detail: { sessionId: t.sessionId, pid: t.pid } });
-				}
-			}
-			if (signaled) {
-				cancelledRuns.add(t.sessionId);
-				markRunCancelled(t.sessionId, "cancelled");
-			}
-			setTimeout(() => {
-				try { process.kill(-targetPid, "SIGKILL"); }
-				catch { try { process.kill(targetPid, "SIGKILL"); } catch { /* 已退 */ } }
-			}, 5000).unref();
-			appendFeed(makeFeedEntry({
-				kind: "run.kill", actor: "parent", target: t.batchId ?? t.sessionId,
-				summary: `${via}：按台账 pid 杀 sessionId=${t.sessionId}（pid=${t.pid}），5 秒后补 SIGKILL`,
-				runId: t.sessionId,
-			}));
+			const res = cancelOneRun(t, via);
+			if (res.ok) { if (res.signaled) killed++; }
+			else { killFailed.push(`sessionId=${t.sessionId} pid=${t.pid}`); }
 		}
 		const result =
 			`已发出 SIGTERM 给 ${killed} 个进程（${targets.length + pidOnly.length} 个目标；5 秒后对存活的补 SIGKILL）` +
@@ -4542,18 +4578,15 @@ export default function (pi: ExtensionAPI) {
 	const cancelSubagents = async (opts: {
 		sessionIds?: readonly string[];
 		batchId?: string;
-		reason?: string;
 		ui?: ExtensionUIContext | null;
 		via: string;
 	}): Promise<{ text: string; failed: boolean; cancelled: string[]; failedIds: string[] }> => {
 		const parent = currentParentSessionId;
-		const reason = (opts.reason?.trim() || "cancelled").slice(0, 80);
 		const ids = (opts.sessionIds ?? []).filter(Boolean);
 		const batchId = opts.batchId?.trim() || undefined;
 		if (ids.length === 0 && !batchId) {
 			return { text: "取消需要显式给 sessionIds 或 batchId（不按整机台账盲杀）", failed: true, cancelled: [], failedIds: [] };
 		}
-		if (batchId) cancelledBatches.add(batchId);
 		if (!parent) {
 			return { text: "拿不到父会话 id，拒绝取消（不能无范围地杀全机台账里的任务）", failed: true, cancelled: [], failedIds: [] };
 		}
@@ -4564,71 +4597,31 @@ export default function (pi: ExtensionAPI) {
 			return { text: "取消失败：读台账失败，无法确认在跑任务（见 _errors.log）", failed: true, cancelled: [], failedIds: [] };
 		}
 		const targets = selectCancelTargets(runs, { sessionIds: ids, batchId, parentSessionId: parent });
-		if (targets.length === 0) {
+		const queueAlive = batchId ? backgroundBatches.has(batchId) : false;
+		if (targets.length === 0 && !queueAlive) {
 			return {
 				text: `没有可取消的：当前会话没有匹配的在跑任务（sessionIds=${ids.join(",") || "-"} batchId=${batchId ?? "-"}）`,
 				failed: true, cancelled: [], failedIds: [],
 			};
 		}
+		// 校验/命中之后才记批次 latch（失败调用不能毒化后续排队成员）。
+		if (batchId) cancelledBatches.add(batchId);
 		const cancelledNow: string[] = [];
 		const failedIds: string[] = [];
+		let settled = 0;
 		for (const r of targets) {
-			const pid = r.pid;
-			if (typeof pid !== "number" || pid <= 0) { failedIds.push(r.sessionId); continue; }
-			// 只有真的把 cancelled 写进盘上 running 记录才加 latch；盘上已是别的终态（刚跑完）不改写、不吞结果。
-			const mark = (): boolean => {
-				const rec = markRunCancelled(r.sessionId, "cancelled");
-				if (rec !== undefined) { cancelledRuns.add(r.sessionId); return true; }
-				return false;
-			};
-			let alive = false;
-			try { process.kill(pid, 0); alive = true; } catch (err) {
-				// EPERM = 进程在只是不是我们的（当活着，不能当死跳过信号）。
-				alive = (err as NodeJS.ErrnoException)?.code === "EPERM";
-			}
-			if (!alive) {
-				const disk = readRunFromDisk(r.sessionId);
-				if (!disk || disk.status !== "running") { cancelledNow.push(r.sessionId); continue; }
-				// 刚退出（属主可能正在写 done 终态）不抢写 cancelled；只收旧的僵尸 running。
-				if (Date.now() - disk.updatedAt < 5000 || !mark()) {
-					failedIds.push(r.sessionId);
-					continue;
-				}
-				cancelledNow.push(r.sessionId);
-				continue;
-			}
-			let actualPgid: number | undefined;
-			try {
-				const out = execFileSync("ps", ["-p", String(pid), "-o", "pgid="], { encoding: "utf8", timeout: 2000 });
-				const n = Number(String(out).trim());
-				actualPgid = Number.isFinite(n) && n > 0 ? n : undefined;
-			} catch { actualPgid = undefined; }
-			if (!pidLooksOurs({ pid, pgid: r.pgid, actualPgid })) { failedIds.push(r.sessionId); continue; }
-			const groupTarget = r.pgid && r.pgid === pid ? -r.pgid : undefined;
-			let signaled = false;
-			try { process.kill(groupTarget ?? pid, "SIGTERM"); signaled = true; }
-			catch (err) {
-				try { process.kill(pid, "SIGTERM"); signaled = true; }
-				catch {
-					logMechanismError("cancel-kill", err instanceof Error ? err : new Error(String(err)), { sessionId: r.sessionId, detail: { pid } });
-				}
-			}
-			if (!signaled) { failedIds.push(r.sessionId); continue; }
-			setTimeout(() => {
-				try { process.kill(groupTarget ?? pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* 已退 */ } }
-			}, 5000).unref();
-			if (!mark()) { failedIds.push(r.sessionId); continue; }
-			cancelledNow.push(r.sessionId);
-			appendFeed(makeFeedEntry({
-				kind: "run.kill", actor: "parent", target: r.batchId ?? r.sessionId,
-				summary: `${opts.via}：取消 sessionId=${r.sessionId}（pid=${pid}${r.pgid ? `，pgid=${r.pgid}` : ""}${reason !== "cancelled" ? `，原因=${reason}` : ""}）`,
-				runId: r.sessionId, batchId: r.batchId,
-			}));
+			const res = cancelOneRun(r, opts.via);
+			if (!res.ok) { failedIds.push(r.sessionId); continue; }
+			if (res.cancelled) cancelledNow.push(r.sessionId);
+			else settled++;
 		}
-		const text = `已取消 ${cancelledNow.length}/${targets.length} 个在跑子任务（SIGTERM，5 秒后对存活的补 SIGKILL；台账 status=cancelled）`
-			+ (failedIds.length ? `；${failedIds.length} 个取消不了：${failedIds.join(", ")}` : "");
+		const text = cancelledNow.length + settled === 0 && queueAlive
+			? "已取消排队中的成员（暂无在跑任务）"
+			: `已取消 ${cancelledNow.length}/${targets.length} 个在跑子任务（SIGTERM，5 秒后对存活的补 SIGKILL；台账 status=cancelled）`
+				+ (settled ? `；${settled} 个已结束无需取消` : "")
+				+ (failedIds.length ? `；${failedIds.length} 个取消不了：${failedIds.join(", ")}` : "");
 		opts.ui?.notify?.(text, failedIds.length ? "warning" : "info");
-		return { text, failed: cancelledNow.length === 0 && failedIds.length > 0, cancelled: cancelledNow, failedIds };
+		return { text, failed: cancelledNow.length === 0 && settled === 0 && failedIds.length > 0, cancelled: cancelledNow, failedIds };
 	};
 
 	pi.registerTool({
@@ -4643,12 +4636,11 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({
 			sessionIds: Type.Optional(Type.Array(Type.String(), { description: "要取消的子任务 sessionId 列表" })),
 			batchId: Type.Optional(Type.String({ description: "整批取消的批次号（与 sessionIds 至少给一个）" })),
-			reason: Type.Optional(Type.String({ description: "取消原因（默认 cancelled）" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			currentParentSessionId = ctx?.sessionManager?.getSessionId();
 			const r = await cancelSubagents({
-				sessionIds: params.sessionIds, batchId: params.batchId, reason: params.reason,
+				sessionIds: params.sessionIds, batchId: params.batchId,
 				ui: ctx.ui ?? null, via: "subagent_cancel",
 			});
 			return {
@@ -5635,7 +5627,7 @@ function categoryHint(index?: AgentIndex): string {
 		for (const rec of liveRuns.values()) {
 			if (rec.status !== "running") continue;
 			marked++;
-			if (cancelledRuns.has(rec.sessionId)) {
+			if (cancelledRuns.has(rec.sessionId) || readRunFromDisk(rec.sessionId)?.status === "cancelled") {
 				persistRun({
 					...rec,
 					status: "cancelled",
@@ -5662,7 +5654,7 @@ function categoryHint(index?: AgentIndex): string {
 				inflightTools: undefined, // D3b：终态不残留（rec 是最后一份 running 快照，不经 syncRun 的 final 分支）
 				updatedAt: Date.now(),
 				summary: "会话关闭时被杀（不是任务失败）。可 subagent_continue 接着做，或重新派活。",
-			}, { allowOverrideCancelled: true });
+			});
 			// feed 同步补终态：不补的话 append-only 时间线里永久悬空一条 run.start，
 			// 「最后一条是 start」在某些读者眼里就是「还在跑」。finally 分支补 run.end
 			// 是同一理由，两处口径必须一致。appendFeed 永不 throw，shutdown 路径安全。

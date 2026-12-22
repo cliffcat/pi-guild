@@ -27,11 +27,11 @@ subagent_list       what teams and roles exist
 subagent_status     this session's runs: stuck > running > finished (all: true = full 24h ledger)
 subagent_tell       push a mid-run instruction to running subagents
 subagent_collect    fetch results of background runs
-subagent_continue   resume a failed run in its original session
+subagent_continue   resume a failed / cancelled run in its original session
 subagent_cancel     cancel running runs of this session (sessionIds / batchId) → ledger status=cancelled
 ```
 
-**Verified by tests, not claims:** `bun run test` → 1009 passing, 0 failing across 38 files. `bun scripts/mutation-check.ts` injects 276 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
+**Verified by tests, not claims:** `bun run test` → 1011 passing, 0 failing across 38 files. `bun scripts/mutation-check.ts` injects 276 known defects — one per failure mode it guards — and exits non-zero unless every one is caught (a surviving mutant means an assertion is empty). `bun run typecheck-gate` requires 0 type errors under `extensions/subagent/`. All three run on every publish via `prepublishOnly`.
 
 ## Install
 
@@ -249,7 +249,7 @@ dispatchmode.ts (25) effectiveBackground: parallel default + hasUI guard  ← ze
 lang.ts      (29)     UI language switch: zh / zh-Hant / en, read per call  ← zero I/O
 notify.ts    (248)   desktop notifications  → result, errlog, lang
 render.ts    (960)   TUI rendering  → result, agents, lang
-index.ts     (5024)  dispatch + retry + six tool registrations + wiring  → all
+index.ts     (5024)  dispatch + retry + seven tool registrations + wiring  → all
 concurrency.ts (57)  concurrency pool: one failure doesn't lose its siblings' results
 ```
 

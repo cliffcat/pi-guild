@@ -11,8 +11,8 @@ export interface CancelSelection {
 	sessionIds?: readonly string[];
 	/** 整批取消的批次号 */
 	batchId?: string;
-	/** 父会话作用域；undefined = 不限制（只给旧命令/测试用） */
-	parentSessionId?: string;
+	/** 父会话作用域（必填：取消永远不能跨会话） */
+	parentSessionId: string;
 }
 
 /** 不给任何目标（既没 sessionIds 也没 batchId）时返回空 —— 不做「取消全部」的默认。 */
@@ -22,7 +22,7 @@ export function selectCancelTargets(runs: readonly RunRecord[], sel: CancelSelec
 	return runs.filter(
 		(r) =>
 			r.status === "running" &&
-			(sel.parentSessionId === undefined || r.parentSessionId === sel.parentSessionId) &&
+			r.parentSessionId === sel.parentSessionId &&
 			((sel.batchId !== undefined && r.batchId === sel.batchId) || ids.has(r.sessionId)),
 	);
 }
